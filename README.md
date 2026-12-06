@@ -1,0 +1,85 @@
+# Steam 好友批量留言助手 (Steam Friends Commenter)
+
+面向 Steam 好友列表页的开源批量留言 UserScript（MIT 协议），专为**防重复发送、多账号隔离、跨标签页串行锁**以及**流畅的日常勾选体验**而设计，**仅用于 Steam 好友之间相互留言问候**。
+
+> **⚠️ 使用边界 / Intended Use**: 本脚本**仅限于好友间日常问候与祝福，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途**；详见 [`DISCLAIMER.md`](./DISCLAIMER.md)。
+
+> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [`DISCLAIMER.md`](./DISCLAIMER.md)).
+
+---
+
+## 核心特性
+
+* **多账号隔离与旧版无缝迁移**
+  * 按当前登录 Steam 账号独立保存工作选取、已完成记录、失败/待核实记录、排除名单、已知好友、选取方案与留言草稿（`localStorage` 按账号隔离；发送间隔、界面偏好与文案模板全局共享）。
+  * 首次遇到旧版单账号数据时弹出归属确认，不会误将旧名单混入新账号。
+* **防重发与跨标签互斥锁**
+  * 同一账号在同一浏览器内通过 `navigator.locks`（或 `IndexedDB` 升级连接后备）保证同一时间仅有一个发送/修改批次运行，且多标签页间通过 `storage` 事件实时同步勾选与状态。
+  * 每条请求派发前持久化在途收件人（`fp_inflight:<account>`）；页面刷新、关页或收到不明确回执（如网络超时、`5xx`、无明确原因的 `HTTP 403`）时记为 **「待核实（可能已发送）」**，后续普通发送与默认批量重试均自动跳过，防止重复刷屏。
+  * 遇到连续两条不明回执或连续两条未识别服务器拒绝时自动暂停队列，并在日志旁提供 **`[打开留言区]` `[确认已送达]` `[单条补发]`** 原位快捷操作。
+* **安全默认与防误触边界**
+  * 首次安装默认**保持空选取且不强制打开 Steam 管理模式**（避免误操作）；点击面板「全选 / 仅选在线 / 反选」或页面「管理好友」即可开始勾选，如需打开空白页自动全选，可在「方案与维护」抽屉中勾选「打开页面无选取时自动全选」。
+  * 自动隐藏高危管理按钮（`block` / `unblock` / `add_broadcast_moderator`），并对原生删除好友操作（`ExecFriendAction('remove')`）强制保留二次确认弹窗及发送期间拦截。
+* **界面多语言与 Steam 回执兼容**
+  * **双语界面（简体中文 / English）**：支持自动检测 Steam 页面语言（`<html lang>` / `Steam_Language` Cookie，缺省时默认为简体中文），也可通过面板右上角下拉框（`自动 (中/EN)` / `简体中文` / `English`）实时切换，偏好全局保存并在多标签页间同步（切换时自动保留草稿与日志）。
+  * **跨语言记录兼容**：内部状态判定（待核实、HTTP 429 限频、不可留言拒绝）同时识别中/英双语记录，切换界面语言不影响已有失败列表或防重复逻辑。
+* **顺手的日常交互体验**
+  * **开启新一轮**：一键清空本轮已发送和可重发失败记录，同时**完整保留工作选取、排除名单、「回执待核实」与「不可留言」记录**。
+  * **公开昵称缓存与 `{name}` 模板**：自动剥离 `.nickname_block` 私人备注并缓存好友公开昵称，支持保存常用模板与 `{name|朋友}` 占位符，发送确认窗展示前 5 位收件人与首条渲染预览。
+  * **快捷勾选与纯 CSS 卡片角标**：支持「全选」「反选可见」「仅选在线/游戏中」「加选/减选当前可见」，并在卡片一角以纯 CSS 角标显示 `✓ 已发`、`🚫 排除`、`⚠️ 待核实`、`🔒 拒评`、`❌ 失败`。
+  * **防丢草稿与挂机控制**：300ms 去抖自动保存草稿、`1000` 字上限提醒、`Ctrl/Cmd + Enter` 发送、进度条/每秒倒计时/`document.title` 状态同步，以及默认关闭的可选「随机浮动 ±20%」和「限频自动冷却 65 秒续发」。
+
+---
+
+## 安装与迁移说明
+
+### 1. 安装环境
+* **浏览器扩展**：[Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)
+* **适用页面**：`https://steamcommunity.com/id/<你的ID>/friends/` 或 `https://steamcommunity.com/profiles/<17位SteamID>/friends/`
+* **Steam 语言支持**：当前脚本 UI 与回执分类完整支持 **简体中文** 与 **English** Steam 界面；非中/英文 `<html lang>` 默认显示英文 UI，若连续出现两条未识别拒绝，脚本会自动保守暂停。
+
+### 2. 安装入口
+* **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)
+* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](./steam-friends-commenter.user.js)（v3.1.0）
+* **直接安装 Raw 脚本**：打开仓库中的 [`steam-friends-commenter.user.js`](./steam-friends-commenter.user.js) 或直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
+
+### 3. 从旧版（2.8.x / 2.9.0）迁移
+* 本脚本刻意保留了 `fp_selected_ids`、`fp_sent_ids`、`fp_failed_ids`、`fp_excluded_ids`、`fp_known_ids`、`fp_schemes`、`fp_delay_sec` 等本地存储键名与导出 JSON 格式，**装入本脚本后会自动继承原有记录**。
+* 由于本脚本使用独立 `@name` 与 `@namespace`，**安装前请先在脚本管理器中停用或卸载旧版脚本**，避免两个版本同时注入操作面板。
+
+---
+
+## 线上使用与发前提醒
+
+1. **首次使用 `{name}` 占位符与在线筛选前**：建议先仅勾选 **1 位带私人备注的好友** 试发或查看发送确认框中的「首条渲染预览」，确认实际页面显示的公开昵称不包含私人备注后再批量发送。
+2. **关于失败导出/导入**：导出的 JSON 含 `"kind": "steam-friends-poster-failed"` 与字符串形式的 17 位 SteamID64；导入时若外部 JSON 使用了未加双引号的 17 位数字 ID，脚本会自动跳过并提示改为字符串格式，以免 JavaScript 精度舍入导致发错人。
+
+---
+
+## 本地测试
+
+本项目内置离线 `jsdom` 回归测试与隔离无头 Chrome 测试（全程使用模拟请求与回执，不访问实际 Steam 或发送任何真实留言）：
+
+```bash
+npm install   # 安装开发依赖 jsdom、jquery、playwright-core（Node.js >= 20）
+npm run check # 语法检查
+npm test      # 运行离线回归与体感特性测试（jsdom）
+npm run test:chrome # 运行无头 Chrome 测试（需本机已安装 Google Chrome / Chromium，或设置 CHROME_PATH）
+```
+
+---
+
+## 免责声明与禁止滥用说明 (Disclaimer & Acceptable Use)
+
+> 完整中英文条款请阅读 [`DISCLAIMER.md`](./DISCLAIMER.md)。
+
+* **唯一适用范围（仅限好友问候）**：本脚本**仅用于 Steam 好友之间相互留言问候与节日祝福**（**Strictly for friendly greetings among Steam friends only**）。
+* **严禁滥用与非法用途**：**严禁**将本脚本用于**垃圾广告、商业/灰产引流、骚扰刷屏、钓鱼诈骗、恶意链接分发**或任何**违反适用法律法规及平台规则**的用途（**Spam, harassment, phishing, commercial ads, and any illegal use are strictly prohibited**）。
+* **平台合规与责任自担**：[Steam 订户协议（SSA §4.C）](https://store.steampowered.com/agreement/#4) 对未经授权的脚本/自动化交互有所限制，[Steam 在线行为规范](https://store.steampowered.com/online_conduct) 亦严禁垃圾信息与刷屏。本软件按「现状」提供，默认自带发送间隔（默认 4 秒，可调 `1–120` 秒）、每轮需手动确认且绝不在打开页面时自动发送；因滥用、违约或违法使用导致的评论限制、账号封禁或法律责任均由**使用者本人独立承担**。
+
+---
+
+## 致谢与灵感来源
+
+* 本项目按 **MIT License** 开源发布（Author: `QALAN`）；发布或再分发时请自行核实所含全部衍生/重构代码均符合开源授权要求。
+* 最初功能思路与早期灵感来源于 **Royalgamer06 / Revadike** 在 Greasy Fork 发布的 [Steam Community - Friends Poster (#26001)](https://greasyfork.org/en/scripts/26001-steam-community-friends-poster)（原页面未标注开源协议），特此致谢。

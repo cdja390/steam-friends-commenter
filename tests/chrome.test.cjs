@@ -1,0 +1,288 @@
+'use strict';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function resolveModule(subpath, fallbackSubpath) {
+    const rootCandidate = path.resolve(__dirname, '../node_modules', subpath);
+    if (fs.existsSync(rootCandidate)) return rootCandidate;
+    return path.resolve(__dirname, '../.agents/workspaces/codex--a41b4c07/scratch', fallbackSubpath);
+}
+
+const { chromium } = require(resolveModule('playwright-core', 'browser-deps/node_modules/playwright-core'));
+const root = path.resolve(__dirname, '..');
+const code = fs.readFileSync(path.join(root, 'steam-friends-commenter.user.js'), 'utf8');
+const jquery = fs.readFileSync(resolveModule('jquery/dist/jquery.js', 'test-deps/node_modules/jquery/dist/jquery.js'), 'utf8');
+const one = '12345999999999998', two = '12345999999999997';
+const id = '12345000000000001', other = '12345000000000002';
+const base = 'https://fixture.invalid';
+let browser;
+
+before(async () => {
+    const candidates = [
+        process.env.CHROME_PATH,
+        process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe'),
+        process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Google/Chrome/Application/chrome.exe'),
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser'
+    ].filter(Boolean);
+    const executablePath = candidates.find(p => fs.existsSync(p));
+    browser = await chromium.launch({
+        ...(executablePath ? { executablePath } : {}),
+        headless: true,
+        args: ['--disable-background-networking']
+    });
+    console.log('Chrome ' + browser.version());
+});
+
+after(async () => {
+    await browser?.close();
+});
+
+async function environment(t, fallback = false, oldRecipient = '', htmlLang = '') {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const errors = [], outside = [];
+    t.after(async () => {
+        await ctx.close();
+        assert.deepEqual(errors, []);
+        assert.deepEqual(outside, []);
+    });
+    if (fallback) await ctx.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    if (oldRecipient) {
+        await ctx.addInitScript(old => {
+            if (location.hostname === 'fixture.invalid' && !localStorage.getItem('fixture_seeded')) {
+                localStorage.setItem('fp_sent_ids', JSON.stringify([old]));
+                localStorage.setItem('fixture_seeded', '1');
+            }
+        }, oldRecipient);
+    }
+    const html = account => {
+        const member = account === one ? id : other;
+        const member2 = account === one ? other : id;
+        const langAttr = htmlLang ? ` lang="${htmlLang}"` : '';
+        return `<!doctype html><html${langAttr}><meta charset="utf-8"><title>${htmlLang === 'en' ? 'Steam Friends' : 'Steam 好友列表'}</title>
+        <style>.manage_friend_actions_ctn{display:none} #manage_friends.managing .manage_friend_actions_ctn{display:block}</style>
+        <main class="pagecontent">
+        <div class="friends_nav"><a class="active" data-navid="friends"></a><a data-navid="blocked"></a></div>
+        <div id="manage_friends"><div class="row"></div><div class="manage_friend_actions_ctn"></div>
+        <div class="friends_content">
+            <div class="friend_block_v2 online" data-steamid="${member}"><input type="checkbox"><span class="friend_block_name">PlayerOne<span class="nickname_block">(备注一)</span></span></div>
+            <div class="friend_block_v2" data-steamid="${member2}" style="display:none"><input type="checkbox"><span class="friend_block_name">HiddenFriend</span></div>
+        </div></div>
+        </main><script src="/jquery.js"></script><script>
+        window.$J=window.jQuery; window.g_steamID='${account}'; window.g_sessionID='offline';
+        window.ToggleManageFriends=()=>{document.getElementById('manage_friends')?.classList.toggle('managing');};
+        window.attempts=[]; window.replies=[]; window.dialogs=[]; window.lastPayloads=[];
+        window.confirm=s=>{dialogs.push(s);return true}; window.alert=s=>dialogs.push(s);
+        window.$J.ajax=opt=>{const d=$J.Deferred();window.attempts.push(new URL(opt.url).pathname.split('/')[4]);window.lastPayloads.push(opt.data);window.replies.push(d);return d.promise()};
+        </script><script src="/script.js"></script>`;
+    };
+    await ctx.route('**/*', q => {
+        const u = new URL(q.request().url());
+        if (u.origin !== base) { outside.push(u.origin); return q.abort(); }
+        if (u.pathname.endsWith('/friends/')) return q.fulfill({ contentType: 'text/html; charset=utf-8', body: html(u.searchParams.get('account') || one) });
+        if (u.pathname === '/jquery.js') return q.fulfill({ contentType: 'application/javascript', body: jquery });
+        if (u.pathname === '/script.js') return q.fulfill({ contentType: 'application/javascript; charset=utf-8', body: code });
+        return q.fulfill({ status: 204, body: '' });
+    });
+    async function ready(p) {
+        await p.locator('#fp_poster_gui').waitFor({ timeout: 12000 });
+        await p.locator('#fp_textarea').fill('offline message');
+    }
+    async function open(account = one) {
+        const p = await ctx.newPage();
+        p.on('pageerror', e => errors.push(e.message));
+        await p.goto(base + '/id/fixture/friends/?account=' + account);
+        await ready(p);
+        return p;
+    }
+    return { open, ready };
+}
+
+for (const fallback of [false, true]) {
+    const type = fallback ? 'IndexedDB' : 'Web Locks';
+    test(type + '：两个账号同时认领同一份旧记录，仅一个账号获得它', async t => {
+        const legacy = '12345000000000888';
+        const env = await environment(t, fallback, legacy);
+        const [a, b] = await Promise.all([env.open(one), env.open(two)]);
+        const confirmations = await Promise.all([a, b].map(p => p.evaluate(() => dialogs.filter(s => s.startsWith('旧版保存')).length)));
+        const owner = await a.evaluate(() => localStorage.fp_legacy_owner);
+        assert.equal(confirmations[0] + confirmations[1], 1);
+        assert.equal(owner, confirmations[0] ? one : two);
+        await Promise.all([a.locator('#fp_select_online').click(), b.locator('#fp_select_online').click()]);
+        await Promise.all([a, b].map(p => p.locator('#fp_submit').click()));
+        await Promise.all([a, b].map(p => p.waitForFunction(() => attempts.length === 1)));
+        await Promise.all([a, b].map(p => p.evaluate(() => replies[0].resolve({ success: 1 }))));
+        const separate = owner === one ? two : one;
+        const sent = await a.evaluate(n => [JSON.parse(localStorage.fp_sent_ids), JSON.parse(localStorage.getItem('fp_sent_ids:' + n))], separate);
+        assert.deepEqual(sent, [[legacy, owner === one ? id : other], [separate === one ? id : other]]);
+    });
+
+    test(type + '：两页同时点击只有一条请求，持锁窗口关闭后默认跳过并允许人工补发', async t => {
+        const env = await environment(t, fallback);
+        const [p, q] = await Promise.all([env.open(), env.open()]);
+        assert.equal(await p.evaluate(() => !!navigator.locks), !fallback);
+        await p.locator('#fp_select_online').click();
+        // storage 事件会把勾选同步到 q
+        await q.waitForFunction(() => document.querySelectorAll('.friend_block_v2.selected').length === 1);
+        await Promise.all([p.locator('#fp_submit').click(), q.locator('#fp_submit').click()]);
+        const dispatch = tab => tab.waitForFunction(() => attempts.length === 1 || dialogs.some(s => s.includes('另一标签页')));
+        await Promise.all([dispatch(p), dispatch(q)]);
+        const counts = await Promise.all([p, q].map(tab => tab.evaluate(() => attempts.length)));
+        assert.equal(counts[0] + counts[1], 1);
+        const sender = counts[0] ? p : q, reader = counts[0] ? q : p;
+        assert.equal(await reader.evaluate(key => localStorage.getItem(key), 'fp_inflight:' + one), id);
+        await reader.locator('#fp_clear_sel').click();
+        await reader.waitForFunction(() => dialogs.filter(s => s.includes('另一标签页')).length >= 2);
+        assert.equal(await reader.evaluate(() => JSON.parse(localStorage.fp_selected_ids).length), 1);
+        await sender.close();
+        await reader.locator('#fp_view_failed').click();
+        await reader.locator('.fp-retry-one').waitFor();
+        await reader.locator('#fp_submit').click();
+        await reader.waitForFunction(() => dialogs.some(s => s.includes('没有符合条件的收件人')));
+        assert.deepEqual(await reader.evaluate(() => attempts), []);
+        await reader.locator('.fp-retry-one').click();
+        await reader.waitForFunction(() => attempts.length === 1);
+        assert.deepEqual(await reader.evaluate(() => attempts), [id]);
+        await reader.evaluate(() => replies[0].resolve({ success: 1 }));
+        await reader.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 1);
+    });
+}
+
+test('Chrome 真刷新：在途收件人落入待核实，默认发送与默认重试均为零，开启新一轮仍保留待核实', async t => {
+    const env = await environment(t);
+    const p = await env.open();
+    await p.locator('#fp_select_online').click();
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => attempts.length === 1);
+    await p.reload();
+    await env.ready(p);
+    await p.locator('#fp_view_failed').click();
+    await p.locator('.fp-retry-one').waitFor();
+    await p.locator('.fp-retry-all-failed').click();
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => dialogs.some(s => s.includes('没有符合条件的收件人')));
+    assert.deepEqual(await p.evaluate(() => attempts), []);
+    assert.match(await p.locator('#fp_status').textContent(), /可能已发送/);
+
+    await p.locator('#fp_reset_round').click();
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_failed_ids).length), 1);
+});
+
+test('两账号同时运行：各自锁与在途记录独立，原始键仍归首次账号', async t => {
+    const env = await environment(t);
+    const a = await env.open(one), b = await env.open(two);
+    await Promise.all([a.locator('#fp_select_online').click(), b.locator('#fp_select_online').click()]);
+    await Promise.all([a.locator('#fp_submit').click(), b.locator('#fp_submit').click()]);
+    await Promise.all([a, b].map(p => p.waitForFunction(() => attempts.length === 1)));
+    assert.deepEqual(await a.evaluate(() => attempts), [id]);
+    assert.deepEqual(await b.evaluate(() => attempts), [other]);
+    assert.deepEqual(await a.evaluate(([a, b]) => [localStorage.getItem('fp_inflight:' + a), localStorage.getItem('fp_inflight:' + b)], [one, two]), [id, other]);
+    await Promise.all([a, b].map(p => p.evaluate(() => replies[0].resolve({ success: 1 }))));
+    assert.deepEqual(await a.evaluate(b => [JSON.parse(localStorage.fp_sent_ids), JSON.parse(localStorage.getItem('fp_sent_ids:' + b))], two), [[id], [other]]);
+});
+
+test('Chrome 干净首次打开默认空选且未强制进管理模式，快速 SPA 切离保留草稿与双标签同步', async t => {
+    const env = await environment(t);
+    const p = await env.open();
+    // 干净首次打开默认为 0 选取且未强制进入管理模式
+    assert.equal(await p.evaluate(() => document.getElementById('manage_friends').classList.contains('managing')), false);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.friend_block_v2.selected').length), 0);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_selected_ids || '[]').length), 0);
+    assert.equal(await p.locator('#fp_submit').isVisible(), true);
+    assert.equal(await p.locator('#fp_reset_round').isVisible(), true);
+    assert.equal(await p.locator('#fp_view_failed').isVisible(), true);
+    assert.equal(await p.locator('#fp_select_online').isVisible(), true);
+    assert.equal(await p.evaluate(() => document.getElementById('fp_drawer_help').open), false);
+
+    // 另一同账号标签打开后，在 p 勾选在线好友（自动激活管理模式），q 通过原生 storage 事件即时同步
+    const q = await env.open();
+    await p.locator('#fp_select_online').click();
+    assert.equal(await p.evaluate(() => document.getElementById('manage_friends').classList.contains('managing')), true);
+    await q.waitForFunction(() => document.querySelectorAll('.friend_block_v2.selected').length === 1);
+    await q.close();
+
+    // 验证快速 SPA 切离再切回（300ms 去抖内）草稿不丢失
+    await p.locator('#fp_textarea').fill('快速切页草稿');
+    await p.evaluate(() => {
+        const blocked = document.querySelector('.friends_nav a[data-navid="blocked"]');
+        document.querySelector('.friends_nav a.active').classList.remove('active');
+        blocked.classList.add('active');
+        history.pushState({}, '', '/id/fixture/friends/blocked');
+    });
+    await p.waitForFunction(() => !document.getElementById('fp_poster_gui'));
+    await p.evaluate(() => {
+        const friends = document.querySelector('.friends_nav a[data-navid="friends"]');
+        document.querySelector('.friends_nav a.active').classList.remove('active');
+        friends.classList.add('active');
+        history.pushState({}, '', '/id/fixture/friends/');
+    });
+    await p.locator('#fp_poster_gui').waitFor({ timeout: 5000 });
+    assert.equal(await p.locator('#fp_textarea').inputValue(), '快速切页草稿');
+
+    // 插入 {name|朋友} + 保存模板 + 发送（验证私人备注不被泄露）
+    await p.locator('#fp_textarea').fill('嗨 ');
+    await p.locator('#fp_insert_name').click();
+    await p.locator('#fp_tpl_name').fill('招呼');
+    await p.locator('#fp_tpl_save').click();
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => attempts.length === 1);
+    assert.equal(await p.locator('#fp_progress_wrap').isVisible(), true);
+    assert.equal(await p.evaluate(() => window.lastPayloads[0].comment), '嗨 PlayerOne');
+    await p.evaluate(() => replies[0].resolve({ success: 1 }));
+    await p.waitForFunction(() => document.title.includes('✅已完成'));
+
+    assert.equal(await p.locator(`.friend_block_v2[data-steamid="${id}"]`).getAttribute('data-fp-state'), 'sent');
+
+    await p.locator('#fp_drawer_help > summary').click();
+    await p.waitForFunction(() => document.getElementById('fp_drawer_help')?.open === true);
+    await p.locator('#fp_reset_round').click();
+    await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids || '[]').length === 0);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_selected_ids).length), 1);
+
+    await p.reload();
+    await env.ready(p);
+    assert.equal(await p.evaluate(() => document.getElementById('fp_drawer_help').open), true);
+    assert.equal(await p.locator('#fp_tpl_select').evaluate(s => s.options.length >= 2), true);
+});
+
+test('Chrome <html lang="en"> 自动英文渲染、双标签语言同步与英文发送完成流程', async t => {
+    const env = await environment(t, false, '', 'en');
+    const p = await env.open();
+    const q = await env.open();
+
+    assert.equal(await p.locator('#fp_poster_gui').getAttribute('data-lang'), 'en');
+    assert.equal(await p.locator('#fp_submit').innerText(), 'Send to Selected Friends');
+
+    // 验证英文模式 UI 无任何中文文本泄漏（排除 语言选择器中的「简体中文」选项）
+    const leaked = await p.evaluate(() => {
+        const clone = document.getElementById('fp_poster_gui').cloneNode(true);
+        clone.querySelector('#fp_lang_select option[value="zh"]')?.remove();
+        return /[\u4e00-\u9fff]/.test(clone.textContent || '');
+    });
+    assert.equal(leaked, false);
+
+    await p.locator('#fp_select_online').click();
+    await p.locator('#fp_textarea').fill('Hello ');
+    await p.locator('#fp_insert_name').click();
+    assert.equal(await p.locator('#fp_textarea').inputValue(), 'Hello {name|friend}');
+
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => attempts.length === 1);
+    assert.equal(await p.evaluate(() => window.lastPayloads[0].comment), 'Hello PlayerOne');
+    await p.evaluate(() => replies[0].resolve({ success: 1 }));
+    await p.waitForFunction(() => document.title.includes('✅Done'));
+    assert.equal(await p.locator(`.friend_block_v2[data-steamid="${id}"]`).getAttribute('data-fp-badge'), '✓ Sent');
+
+    // 在 q 中切回中文并验证通过原生 storage 事件同步至 p，且 p 草稿、进度条与页面标题同步重译
+    await q.locator('#fp_lang_select').selectOption('zh');
+    await p.waitForFunction(() => document.getElementById('fp_poster_gui')?.getAttribute('data-lang') === 'zh');
+    assert.equal(await p.locator('#fp_textarea').inputValue(), 'Hello {name|friend}');
+    assert.equal(await p.locator(`.friend_block_v2[data-steamid="${id}"]`).getAttribute('data-fp-badge'), '✓ 已发');
+    assert.equal(await p.locator('#fp_progress_wrap').isVisible(), true);
+    assert.match(await p.locator('#fp_progress_text').innerText(), /发送完毕/);
+    assert.match(await p.title(), /\[✅已完成 1\/1\]/);
+});

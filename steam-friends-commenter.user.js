@@ -1,0 +1,4084 @@
+// ==UserScript==
+// @name         Steam 好友批量留言助手
+// @name:en      Steam Friends Commenter
+// @icon         https://steamcommunity.com/favicon.ico
+// @namespace    https://github.com/cdja390/steam-friends-commenter
+// @author       QALAN
+// @version      3.1.0
+// @license      MIT
+// @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、进度倒计时、防重复待核实及限频冷却续发。
+// @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, anti-duplicate receipt verification, templates, and rate-limit cooldown.
+// @homepageURL  https://github.com/cdja390/steam-friends-commenter
+// @supportURL   https://github.com/cdja390/steam-friends-commenter/issues
+// @match        https://steamcommunity.com/id/*/friends*
+// @match        https://steamcommunity.com/profiles/*/friends*
+// @include      /^https?:\/\/steamcommunity\.com\/(id\/[^\/]+|profiles\/7656119[0-9]{10})\/friends\/?$/
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+// Inspired by "Steam Community - Friends Poster" (Greasy Fork #26001, Royalgamer06 / Revadike).
+// Independent MIT-licensed implementation by QALAN.
+//
+// DISCLAIMER / 免责声明:
+// Strictly for friendly greetings among Steam friends only. Spam, harassment,
+// phishing, commercial advertising, abuse, and any illegal use are strictly
+// prohibited. Provided "AS IS"; all risks and liabilities rest solely with the user.
+// 仅用于 Steam 好友之间相互留言问候，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途；
+// 因不当使用或滥用产生的一切风险与责任均由使用者自行承担。
+
+(function () {
+    'use strict';
+
+    const $ = window.$J || window.jQuery;
+    if (!$) {
+        console.error('[Steam Friends Commenter] jQuery not found; exiting.');
+        return;
+    }
+
+    const DELAY_DEFAULT = 4;
+    const DELAY_MIN = 1;
+    const DELAY_MAX = 120;
+    const COMMENT_MAX_LEN = 1000;
+    const RATE_COOLDOWN_SEC = 65;
+    const DELAY_KEY = 'fp_delay_sec';
+    const STORE_KEY = 'fp_selected_ids';
+    const SENT_KEY = 'fp_sent_ids';
+    const FAILED_KEY = 'fp_failed_ids';
+    const EXCLUDE_KEY = 'fp_excluded_ids';
+    const KNOWN_KEY = 'fp_known_ids';
+    const MANUAL_KEY = 'fp_manual_sel';
+    const SCHEMES_KEY = 'fp_schemes';
+    const SCHEME_CURRENT_KEY = 'fp_scheme_current';
+    const legacyOwnerKey = 'fp_legacy_owner';
+    const draftKey = 'fp_draft_msg';
+    const nameCacheKey = 'fp_name_cache';
+    const templatesKey = 'fp_msg_templates';
+    const prefsKey = 'fp_ui_prefs';
+    let dataAccount = '';
+    let accountSuffix = '';
+    let bindingAccount = '';
+    let accountError = '';
+    let _manualSel = false;
+    let followAll = false;
+    let _posting = false;
+    let _postingLockLang = '';
+    let _uiLang = '';
+    let _lastJobSummary = null;
+    let _job = null;
+    let _origTitle = document.title || '';
+    let _titlePatched = false;
+
+    function scoped(key) {
+        return key + accountSuffix;
+    }
+
+    function accountMatches() {
+        return !!dataAccount && currentAccount() === dataAccount;
+    }
+
+    function markManual() {
+        _manualSel = true;
+        followAll = false;
+        try {
+            sessionStorage.setItem(scoped(MANUAL_KEY), '1');
+            sessionStorage.removeItem(scoped('fp_follow_all'));
+            localStorage.setItem(scoped('fp_keep_empty'), '1');
+        } catch { /* ignore */ }
+    }
+
+    function clearManual() {
+        _manualSel = false;
+        followAll = true;
+        try {
+            sessionStorage.removeItem(scoped(MANUAL_KEY));
+            sessionStorage.setItem(scoped('fp_follow_all'), '1');
+            localStorage.removeItem(scoped('fp_keep_empty'));
+        } catch { /* ignore */ }
+    }
+
+    function loadPrefs() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(prefsKey) || '{}');
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+            return raw;
+        } catch {
+            return {};
+        }
+    }
+
+    function savePrefs(patch) {
+        try {
+            const next = Object.assign({}, loadPrefs(), patch);
+            localStorage.setItem(prefsKey, JSON.stringify(next));
+        } catch { /* ignore */ }
+    }
+
+    function getLangPref() {
+        const lang = loadPrefs().lang;
+        return lang === 'zh' || lang === 'en' ? lang : 'auto';
+    }
+
+    function detectAutoLang() {
+        const htmlLang = (document.documentElement?.lang || '').trim();
+        if (htmlLang) return /^zh\b/i.test(htmlLang) ? 'zh' : 'en';
+        const cookieMatch = /(?:^|;\s*)Steam_Language=([^;]+)/i.exec(document.cookie || '');
+        if (cookieMatch) {
+            let steamLang = '';
+            try { steamLang = decodeURIComponent(cookieMatch[1] || '').trim(); }
+            catch { return 'zh'; }
+            if (steamLang) return /chinese|zh/i.test(steamLang) ? 'zh' : 'en';
+        }
+        return 'zh';
+    }
+
+    function resolveLang() {
+        const pref = getLangPref();
+        return pref === 'auto' ? detectAutoLang() : pref;
+    }
+
+    function currentLang() {
+        if (_postingLockLang) return _postingLockLang;
+        return resolveLang();
+    }
+
+    const I18N = {
+        zh: {
+            headerTitle: 'Steam 好友批量留言助手',
+            headerAutoSave: '✓ 勾选实时自动保存',
+            langAuto: '自动 (中/EN)',
+            langTitle: '切换脚本界面语言（自动跟随 Steam 页面语言）',
+            tplDefaultOpt: '— 常用文案模板 —',
+            tplNamePlaceholder: '模板名，如：节日祝福',
+            tplSaveBtn: '保存模板',
+            tplDelBtn: '删模板',
+            insertNameBtn: '插入 {name}',
+            insertNameTitle: '发送时自动替换为好友公开昵称，未读取到时回退为默认称呼',
+            nameSnippet: '{name|朋友}',
+            clearMsgBtn: '清空文案',
+            charHint: '字数 {len} / {max}',
+            charHintWarn: '字数 {len} / {max}（接近上限）',
+            charHintOver: '字数 {len} / {max}（⚠️ 超出上限，可能被拒绝）',
+            textareaPlaceholder: '在这里输入留言内容…（自动保存草稿，支持 {name|朋友} 占位符，Ctrl + Enter 发送）',
+            delayLabel: '留言间隔',
+            delayUnit: '秒',
+            delayQuick: '快捷',
+            jitterLabel: '随机浮动 ±20%',
+            jitterTitle: '开启后每条等待时间在设定秒数的 ±20% 范围内随机浮动（最低 1 秒）',
+            autoCooldownLabel: '限频自动冷却续发',
+            autoCooldownTitle: '首次遇到 HTTP 429 或频繁提示时自动冷却 {sec} 秒后重试当前好友，连续两次再暂停',
+            waitEstimate: ({ count, sec }) => (count > 1 ? `，间隔合计 ${(count - 1) * sec} 秒（另计请求耗时）` : ''),
+            durSec: '{s}秒',
+            durMin: '{m}分',
+            durMinSec: '{m}分{r}秒',
+            durHourMin: '{h}小时{m}分',
+            delayHint: '每条间隔 {sec} 秒 · 当前待发 {pending} 人{est}{jitter}',
+            jitterNote: '（±20% 随机浮动）',
+            progressInit: '准备发送…',
+            submitSend: '向已选好友发送留言',
+            submitSending: '发送中',
+            submitRetrying: '重试中',
+            abortBtn: '中止',
+            resetRoundBtn: '开启新一轮',
+            resetRoundTitle: '仅清空本轮已发及可重试失败记录，完整保留当前选取、排除名单与不可留言记录',
+            viewFailedBtn: '查看失败/可疑项',
+            clearLogBtn: '清空日志',
+            quickSelectLabel: '快捷勾选',
+            selectAllBtn: '全选',
+            invertSelBtn: '反选可见',
+            selectOnlineBtn: '仅选在线/游戏中',
+            selectVisibleBtn: '加选当前可见',
+            unselectVisibleBtn: '减选当前可见',
+            clearSelBtn: '清除全部选取',
+            drawerAdvancedSummary: '📂 方案管理 · 排除名单 · 失败导入/导出与维护',
+            schemeLabel: '选取方案',
+            schemeDefaultOpt: '— 选择方案 —',
+            schemeEmptyOpt: '{name}（空）',
+            schemeCountOpt: '{name}（{n} 人）',
+            schemeNamePlaceholder: '方案名称，如：删除用',
+            schemeSaveBtn: '保存为方案',
+            schemeLoadBtn: '载入方案',
+            schemeExcludeBtn: '载入为排除',
+            schemeDelBtn: '删除方案',
+            excludeMaintLabel: '排除与维护',
+            saveExcludeBtn: '未勾选存为排除',
+            clearExcludeBtn: '清空排除',
+            saveSelBtn: '保存选取',
+            restoreSelLink: '恢复选取',
+            exportFailedBtn: '导出失败',
+            importFailedBtn: '导入失败',
+            purgeNaBtn: '清除不可留言',
+            autoSelectOpenLabel: '打开页面无选取时自动全选',
+            autoSelectOpenTitle: '默认关闭以防陌生用户误全选；开启后打开空白好友页将自动勾选所有非排除好友',
+            drawerHelpSummary: '❓ 规则说明与防误触边界（点击展开）',
+            helpItems: ({ delayMin, delayMax }) => [
+                '首次安装默认保持空选取与未强制开启管理模式以防误操作；点击面板「全选 / 仅选在线 / 反选」或 Steam「管理好友」即可开始勾选（也可在高级面板开启「打开页面无选取时自动全选」）。',
+                '开启新一轮仅清空本轮已完成记录与可重发失败项，完整保留当前工作选取、排除名单、「回执待核实」与「不可留言」记录。',
+                '可通过「未勾选存为排除」「载入为排除」「清空排除」维护排除名单；「全选」按排除名单勾上其余好友（含稍后加载的卡片）。',
+                '「反选可见 / 加选当前可见 / 减选当前可见」仅作用于当前未被搜索隐藏的卡片并保留未加载好友；「仅选在线/游戏中」会切换为当前可见的在线/游戏中非排除好友。',
+                `留言间隔 ${delayMin}–${delayMax} 秒（记住上次设置）；可选「随机浮动 ±20%」与「限频自动冷却续发」。目前回执识别覆盖简体中文 / English Steam 界面，遇连续两条未识别拒绝会自动暂停。`,
+                '普通发送和默认「全部重试」跳过「可能已发送」；发送期间每条请求前写入在途保护，连续两条不明回执或不明 HTTP 403 会暂停并待核实。',
+                '导出/导入支持脚本 JSON 与旧版数组（17 位数字 ID 请导出为带双引号的字符串），导入会跳过已完成记录。',
+                '合规边界：本脚本仅用于好友之间相互留言问候，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途；一切使用风险由使用者自行承担。'
+            ],
+            disclaimerBanner: '⚖️ 免责声明：本脚本仅用于 Steam 好友之间相互留言问候，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途；因滥用或违反平台条款产生的一切风险与责任由使用者自行承担。',
+            priorUncertainNote: '（先前请求可能已发送，仍待核实）',
+            errWaitIdle: '请在当前任务结束或中止后操作',
+            navReasonAccount: '账号变化',
+            navReasonJobEnd: '任务结束',
+            navReasonStart: '启动',
+            navReasonClick: '导航点击',
+            navReasonRestore: '页面恢复',
+            navReasonContainer: '容器变化',
+            navReasonList: '好友列表替换',
+            errRemoveWhilePosting: '发送期间不能删除好友，请先中止',
+            confirmRemoveFriends: '确定将选中的 {n} 位好友从好友列表中移除？\n\n此操作会解除好友关系，不可撤销。',
+            removeBtnTitle: '点击后会弹出二次确认，确认后才会删除',
+            logListEmptyKeepSaved: '好友列表仍为空，已保留上次保存的选取',
+            logDefaultSelectedAll: '已默认全选 {selectedN} 人',
+            logDefaultSelectedExcluded: '（排除 {excludedN} 人）',
+            logDefaultSelectedNew: '，其中新勾选 {newlyTicked} 人',
+            logNoSavedSelection: '没有已保存的选取记录，请先勾选好友或点击「保存选取」',
+            logRestoredSelection: '已恢复选取 {found}/{total} 人',
+            logRestoredMissing: '（{missing} 人当前列表中未找到，记录仍保留）',
+            logAutoRestoreFailed: '自动恢复选取失败（好友列表可能未完全加载），可点击「恢复选取」手动尝试',
+            logListEmptyKeepWork: '好友列表仍为空，已保留工作选取',
+            confirmClearOnSave: '当前没有勾选任何好友，保存将清空已保存的选取。确定？',
+            logSavedSelection: '已保存工作选取 {total} 人，其中未加载的 {retained} 人已保留',
+            logNoVisibleCards: '当前没有可见的好友卡片，未改动选取',
+            logInvertedSel: '🔀 已反选当前可见 {total} 人：新勾选 {ticked} 人，取消 {unticked} 人（共已选 {selected} 人）',
+            logOnlineOnly: '🟢 已仅选当前可见的在线/游戏中好友 {count} 人',
+            logOnlineOnlyEx: '（跳过排除名单 {ex} 人）',
+            logAddedVisible: '➕ 已将当前可见 {vis} 人加入选取（新增 {changed} 人，共 {total} 人）',
+            logAddedVisibleEx: '；其中 {ex} 人在排除名单中，发送时会自动跳过',
+            logRemovedVisible: '➖ 已从选取中移除当前可见 {vis} 人（移出 {changed} 人，剩余 {total} 人）',
+            logResetNothingUncertain: '当前没有可重置的本轮已发或常规失败记录；仍有 {n} 条「待核实（可能已发送）」记录保留，请先核对好友主页',
+            logResetNothingNa: '当前没有可重置的本轮已发或常规失败记录（已保留 {n} 条「不允许添加留言」默认跳过记录）',
+            logResetNothingEmpty: '当前没有本轮已发记录或待处理失败项，可直接发送',
+            confirmResetTitle: '确定重置本轮发送进度，开启新一轮留言？',
+            confirmResetDone: '- 清空本轮已完成记录：{n} 人',
+            confirmResetClearable: '- 清空可重发失败记录（如限频/普通拒绝）：{n} 条',
+            confirmResetKeepSel: '- 完整保留当前工作选取（{sel} 人）与排除名单（{ex} 人）',
+            confirmResetKeepUncertain: '- 保留「回执待核实（可能已发送）」防重复记录：{n} 条',
+            confirmResetKeepNa: '- 保留「不允许添加留言」默认跳过记录：{n} 条',
+            keptUncertainNote: '保留待核实 {n} 条',
+            keptNaNote: '保留不可留言 {n} 条',
+            logResetDone: '🔄 已重置本轮已发进度（保留工作选取 {sel} 人{notes}），可开始新一轮留言',
+            alertSchemeNameRequired: '请输入方案名称，例如：周末批次',
+            alertSchemeNameTooLong: '方案名称请控制在 40 个字符以内',
+            confirmSaveEmptyScheme: '当前页面勾选为 0 人，将保存为空方案「{name}」。\n之后载入该方案会清空勾选，方便重新勾选要删除的好友。\n现在不会改动工作选取（仍为 {sel} 人）。确定？',
+            confirmOverwriteScheme: '方案「{name}」已存在（{oldN} 人），要用当前 {newN} 人覆盖吗？',
+            logSavedEmptyScheme: '已保存空方案「{name}」（载入后会清空勾选）',
+            logSavedScheme: '已保存方案「{name}」，共 {n} 人',
+            logSavedSchemeRetained: '（含未加载的 {n} 人）',
+            alertSelectSchemeLoad: '请先在下拉框中选择要载入的方案',
+            alertSchemeNotFound: '找不到方案「{name}」',
+            confirmLoadEmptyScheme: '载入空方案「{name}」将清空当前勾选和工作选取（{sel} 人），方便重新勾选要删除的好友。\n发送记录不会被清除。确定？',
+            confirmLoadScheme: '载入「{name}」（{n} 人）会替换当前工作选取（{sel} 人）。\n发送记录不会被清除。确定？',
+            logLoadedEmptyScheme: '已载入空方案「{name}」，勾选已清空，可重新勾选要删除的好友',
+            logLoadedScheme: '已载入方案「{name}」，共 {n} 人',
+            alertSelectSchemeExclude: '请先在下拉框中选择要作为排除名单的方案',
+            confirmLoadSchemeExclude: '将方案「{name}」（{n} 人）载入为排除名单。\n之后默认全选时不会勾这些人，其余好友（含新加好友）会自动勾上。\n确定？',
+            logLoadedSchemeExclude: '已把方案「{name}」载入为排除名单，共 {n} 人',
+            logListEmptyKeepExclude: '好友列表仍为空，已保留排除名单',
+            confirmClearExcludeSave: '当前没有未勾选的好友，保存将清空排除名单。确定？',
+            logSavedUncheckedExclude: '已保存当前列表中未勾选的 {unchecked} 人为排除，保留未加载的 {retained} 人',
+            logExcludeAlreadyEmpty: '排除名单本来就是空的',
+            confirmClearExclude: '确定清空排除名单（{n} 人）？\n清空后点「全选」会勾上所有好友。',
+            logClearedExclude: '已清空排除名单',
+            alertSelectSchemeDel: '请先选择要删除的方案',
+            confirmDelScheme: '确定删除方案「{name}」？\n当前工作选取不会被删除。',
+            logDeletedScheme: '已删除方案「{name}」',
+            alertTplEmpty: '请先在留言框输入要保存的文案内容',
+            promptTplName: '请输入模板名称（例如：节日祝福）：',
+            alertTplTooLong: '模板名称请控制在 30 个字符以内',
+            confirmOverwriteTpl: '模板「{name}」已存在，确定用当前文案覆盖？',
+            logSavedTpl: '💾 已保存文案模板「{name}」',
+            alertSelectTplDel: '请先在下拉框中选择要删除的模板',
+            alertTplNotFound: '找不到模板「{name}」',
+            confirmDelTpl: '确定删除文案模板「{name}」？',
+            logDeletedTpl: '🗑️ 已删除文案模板「{name}」',
+            badgeExcluded: '🚫 排除',
+            badgeUncertain: '⚠️ 待核实',
+            badgeDenied: '🔒 拒评',
+            badgeFailed: '❌ 失败',
+            badgeSent: '✓ 已发',
+            confirmClearSelWarn: '\n⚠️ 注意：当前还有 {n} 条「回执待核实（可能已发送）」记录，清除后将不再自动跳过！',
+            confirmClearSel: '确定清除当前工作选取？\n（同时清除发送记录和失败记录，已保存的方案不会删除）{warn}',
+            logClearedSel: '已清除当前工作选取、发送记录及失败记录（方案未删除）',
+            resolvedConfirmed: '✓ 已确认送达',
+            resolvedSkipped: '⏭️ 已跳过',
+            logConfirmedSent: '✓ 已核实 {link} 留言送达，标记为已完成',
+            logSkippedOne: '⏭️ 已跳过 {link}，标记为已完成',
+            logNoSkipOnlyNa: '⏭️ 「不允许添加留言」{n} 条为默认跳过，未改动记录',
+            logNoSkipEmpty: '没有可跳过的失败记录',
+            confirmSkipAll: '确定将 {n} 条失败/可疑记录标记为已完成？{naNote}',
+            confirmSkipAllNaNote: '\n（不允许添加留言 {n} 条默认跳过，不会改动）',
+            logSkippedAll: '⏭️ 已将 {n} 条失败/可疑记录标记为已完成{naNote}',
+            logSkippedAllNaNote: '；不允许添加留言 {n} 条未改动',
+            toggleExpand: '展开',
+            toggleCollapse: '收起',
+            pillSelected: '已选 {n}',
+            pillSelectedVis: '（可见 {vis}）',
+            pillPending: '待发 {n}',
+            pillPendingTitle: '点击立即开始发送',
+            pillExcluded: '排除 {n}',
+            pillExcludedTitle: '点击展开排除设置',
+            pillFailed: '⚠️ 待处理 {n}',
+            pillFailedTitle: '点击查看失败/可疑列表',
+            pillNa: '🚫 不可留言 {n}',
+            pillNaTitle: '点击查看不可留言记录',
+            counterSaved: '已保存选取 {n} 人',
+            counterEmpty: '（未保存任何选取）',
+            counterVis: ' | 当前勾选 {n}',
+            counterScheme: ' | 方案「{name}」',
+            counterAccount: ' | 账号 {acc}',
+            counterEx: ' | 排除 {n}',
+            counterFail: ' | ⚠️ {n} 条失败/可疑',
+            counterNa: ' | 🚫 不可留言 {n}（已隐藏）',
+            idLinkTitle: '点击在新标签页中打开 {target} 的个人资料',
+            skipLabels: {
+                excluded: '排除名单',
+                completed: '已完成',
+                notAllowed: '不可留言',
+                uncertain: '可能已发送，待核实',
+                other: '其他失败',
+                unavailable: '选取或失败记录已失效'
+            },
+            skipItem: '{label} {count} 人',
+            skipJoiner: '，',
+            progressStatus: '进度 {done}/{total} ({pct}%)',
+            progressInFlight: ' · 正在请求…',
+            progressCooldown: ' · ⏳ 限频冷却中，{sec}s 后重试当前好友',
+            progressInterval: ' · 下一条倒计时 {sec}s',
+            progressEta: ' · 预计剩余约 {dur}',
+            titlePosting: '[{done}/{total}] 好友留言中 - {orig}',
+            errLockNoSupport: '浏览器未提供跨标签锁或 IndexedDB',
+            errLockCantOpen: '浏览器无法打开跨标签锁',
+            errInflightInvalid: '上次派发记录无法识别',
+            recoverUncertainReason: '回执待核实（可能已发送）：上次页面未能保存最终回执，请先核对好友主页。',
+            alertReconfirmAccount: '请先在当前账号的好友页重新确认操作',
+            alertOtherTabBusy: '同一账号的另一标签页正在操作，请等待该批次结束',
+            alertLockStorageFailed: '未能锁定或保存此账号的发送进度，请检查浏览器存储后重试',
+            noticeWaitingAccount: '批量留言正在等待登录账号信息。若页面已加载完毕，请刷新好友页。',
+            noticeStorageBlocked: '浏览器无法打开账号记录。请允许此站点使用本地存储后刷新。',
+            noticeOpeningAccount: '正在打开当前账号的留言记录…',
+            confirmLegacyClaim: '旧版保存了未区分账号的好友名单或进度。它们属于当前 Steam 账号 {account} 吗？\n\n确定：继续使用旧记录。\n取消：为本账号建立独立名单，旧记录保留给原账号。',
+            jobStats: '成功 {success} · 不可留言 {denied} · 被拒绝 {rejected} · 回执待核实 {uncertain} · 资格变化跳过 {skipped}',
+            jobDoneSend: '发送完毕',
+            jobDoneRetry: '重试完毕',
+            logJobSummary: '{label} | {stats} | 未派发 {remain}',
+            progressDoneText: '{label} · {stats}',
+            titleAborted: '[⚠️已中止] {orig}',
+            titlePaused: '[⚠️已暂停] {orig}',
+            titleDone: '[✅已完成 {ok}/{total}] {orig}',
+            logTotalCompleted: '累计已完成 {count} 人',
+            logReadProgressErr: '暂时无法读取本地进度，恢复后请先核对当前好友的回执',
+            stopAborted: '已中止',
+            logAbortWaiting: '已停止排队，等待当前请求的回执',
+            unknownError: '未知错误',
+            rate429Reason: '留言过于频繁（HTTP 429） {reason}',
+            formatText: '文本',
+            replyNoteFormat: '收到 {format} 响应，未识别明确原因',
+            replyNoteEmpty: '未读到响应正文',
+            uncertain403Reason: '回执待核实（可能已发送，HTTP 403）。{note}',
+            uncertain403Stop: '已暂停，请先核对当前好友的主页留言',
+            uncertainNetReason: '网络异常（可能已发送，HTTP {status}，{hint}） {reason}',
+            uncertainFallbackHint: '回执无法确认',
+            uncertainCatchReason: '网络异常（可能已发送，请求未返回回执）',
+            resolvedSuccess: '✅ 已成功',
+            logPostSuccess: '{prefix} ✅ 已确认成功',
+            stopAuth: '已暂停，请核对登录账号与权限',
+            logPostAuth: '{prefix} {reason}。已保留本条原进度及剩余名单',
+            stopConsecutiveUncertain: '已暂停，连续两条回执待核实，请核对后继续',
+            inlineOpenComments: '[打开留言区]',
+            inlineConfirmSent: '[确认已送达]',
+            inlineRetryOne: '[单条补发]',
+            logPostUncertain: '{prefix} ⚠️ {reason}。已保留待核实，普通发送与默认批量重试会跳过 {actions}',
+            logPostDenied: '{prefix} ⏭️ 默认跳过（不可留言） {reason}{prior}',
+            stopRateRetry: '已暂停，冷却后仍触发限频，请稍后再试',
+            stopRateFirst: '已暂停，Steam 提示留言过于频繁',
+            stopConsecutiveRejected: '已暂停，连续两条收到未识别的服务器拒绝，请核对 Steam 界面语言或账号状态后继续',
+            stopQueueStorageRead: '已暂停，无法读取或记录发送进度，请核实本地存储',
+            stopAccountChanged: '已暂停，登录账号或会话已变化，请核对后重新确认发送',
+            stopInflightWrite: '已暂停，本地存储未能记下这个收件人，本条尚未派发',
+            logCooldownWait: '{idx}/{total} | {link} ⏳ 触发限频，自动冷却 {sec} 秒后重试当前好友（可随时点「中止」）',
+            stopReceiptSave: '已暂停，回执记录失败，请核实当前好友的留言',
+            stopCatchUncertain: '已暂停，请核对当前好友的留言',
+            logNoExport: '当前没有失败或可疑记录可导出',
+            logExported: '已导出 {count} 条失败记录 → {filename}',
+            errInvalidJson: '不是有效的 JSON 文件',
+            errUnrecognizedImport: '无法识别的失败记录格式',
+            importedReason: '导入记录',
+            alertImportNotReady: '请在好友列表页且发送结束后重新导入',
+            importNumericNote: '跳过数字型 ID {n} 条。请从原始数据将 17 位 ID 导出为带双引号的字符串',
+            importInvalidNote: '跳过无效 {n} 条',
+            alertImportNoValidIds: '文件中没有有效的 SteamID（{notes}）',
+            alertImportEmpty: '文件中没有失败记录',
+            importCompletedNote: '跳过已完成 {n} 条',
+            alertImportNoneApplicable: '没有可导入的失败记录{note}。',
+            importFileLabel: '\n文件：{filename}',
+            importMergeNote: '新增 {added} 条，更新 {updated} 条{skipNote}',
+            confirmImport: '导入 {count} 条失败记录。\n{mergeNote}{fileLabel}\n\n确定导入？',
+            logImported: '已导入失败记录 {count} 条（{mergeNote}）',
+            alertAbortBeforeImport: '正在发送/重试，请先点「中止」',
+            alertImportContextChanged: '任务或账号已变化，请重新导入',
+            alertImportFailed: '导入失败：{msg}',
+            alertFileReadFailed: '读取文件失败',
+            logNoNaToPurge: '没有「不允许添加留言」记录可移除',
+            logNaSkippedUncertain: 'ℹ️ 仅剩 {n} 条「不允许添加留言」且含「可能已发送」警告，已保留待核实，未移除',
+            logNaSkippedUncertainNote: '（已保留 {n} 条含「可能已发送」警告的记录未移除）',
+            confirmPurgeNa: '将从失败列表移除 {n} 条「不允许添加留言」，并标记为已完成。\n选取、排除名单、其它失败记录不动。\n确定？',
+            logPurgedNa: '🗑️ 已从失败列表移除 {n} 条「不允许添加留言」，已标记为已完成',
+            logFailedEmpty: '当前没有失败或可疑记录',
+            linkImportFailedRecord: '导入失败记录',
+            logFailedHeader: '━━━━━━ 失败/可疑列表（共 {n} 人）━━━━━━',
+            linkExportFailed: '导出失败',
+            linkImportFailed: '导入失败',
+            includeUncertainLabel: '包含可能已发送的 {n} 人（可能重复留言）',
+            linkRetryAll: '全部重试',
+            linkSkipAll: '⏭️ 全部跳过',
+            linkRetryOne: '重试',
+            linkSkipOne: '⏭️ 跳过',
+            linkRemoveOne: '移除',
+            naBlockHeader: '🚫 不允许添加留言（默认跳过）{n} 人，已隐藏 ',
+            linkPurgeNaAll: '移除这些记录',
+            logFailedFooterNote: '全部重试默认只处理限频项。待核实项可在核实后逐条补发，或主动勾选并确认人数后批量补发。不可留言默认跳过',
+            alertAlreadyPosting: '已有发送任务，请先中止或等待结束',
+            alertNotFriendsPage: '请在好友列表加载完成后操作',
+            noEligibleRecipients: '当前没有符合条件的收件人',
+            alertNoMessage: '请先填写留言内容',
+            alertEmptyRenderedName: '部分好友未读到昵称，替换 {name} 后留言为空，请补充正文或使用 {name|朋友}',
+            alertNoSessionId: '请先核对登录状态并刷新页面',
+            actionSend: '发送',
+            actionRetry: '重试',
+            confirmPlanSummary: '准备{action} {total} 人，当前留言间隔 {sec} 秒{est}{jitter}。',
+            confirmSingleTarget: '好友 {target}',
+            previewJoiner: '、',
+            previewEtc: ' 等共 {total} 人',
+            confirmPreviewList: '收件人预览：{list}',
+            confirmMsgTooLong: '⚠️ 当前留言共 {len} 字，超过 {max} 字常见上限，可能被服务器拒绝。',
+            confirmNamePreview: '首条渲染预览：{sample}',
+            confirmNameRemarkWarn: '请确认预览中的昵称不含私人备注后再确定发送。',
+            confirmNameMissingCount: '其中 {n} 位好友暂未读取到昵称（将使用默认称呼）。',
+            confirmAbsentCount: '其中 {n} 位来自本账号的已保存选取，当前好友列表中尚未显示，请核对后确认。',
+            confirmUncertainWarn: '包含可能已发送的 {n} 人。再次发送可能产生重复留言，请先核实。',
+            confirmSkippedLine: '本次跳过：{skipped}',
+            confirmStartQuestion: '确定开始？',
+            alertContextChangedBeforeStart: '登录账号或页面已变化，请重新确认',
+            logStartJob: '开始{action} {total} 人',
+            logStartJobSkipped: '，已跳过：{skipped}',
+            stopPageHide: '页面已离开，未保存回执的好友将在下次打开时列为待核实'
+        },
+        en: {
+            headerTitle: 'Steam Friends Commenter',
+            headerAutoSave: '✓ Auto-saving selections',
+            langAuto: 'Auto (ZH/EN)',
+            langTitle: 'Switch UI language (Auto follows Steam page language)',
+            tplDefaultOpt: '— Saved Templates —',
+            tplNamePlaceholder: 'Template name, e.g. Holiday',
+            tplSaveBtn: 'Save Tpl',
+            tplDelBtn: 'Delete Tpl',
+            insertNameBtn: 'Insert {name}',
+            insertNameTitle: 'Automatically replaced with each friend\'s public nickname (falls back if unavailable)',
+            nameSnippet: '{name|friend}',
+            clearMsgBtn: 'Clear Text',
+            charHint: '{len} / {max} chars',
+            charHintWarn: '{len} / {max} chars (near limit)',
+            charHintOver: '{len} / {max} chars (⚠️ over limit, may be rejected)',
+            textareaPlaceholder: 'Type your comment here… (auto-saved draft, supports {name|friend}, Ctrl + Enter to send)',
+            delayLabel: 'Delay',
+            delayUnit: 's',
+            delayQuick: 'Presets',
+            jitterLabel: 'Jitter ±20%',
+            jitterTitle: 'Randomize wait interval within ±20% of the configured delay (minimum 1s)',
+            autoCooldownLabel: 'Auto-cooldown on 429',
+            autoCooldownTitle: 'On first HTTP 429 / rate limit, cool down {sec}s once and retry the same friend before pausing',
+            waitEstimate: ({ count, sec }) => (count > 1 ? `, ${(count - 1) * sec}s total wait (excl. requests)` : ''),
+            durSec: '{s}s',
+            durMin: '{m}m',
+            durMinSec: '{m}m {r}s',
+            durHourMin: '{h}h {m}m',
+            delayHint: '{sec}s interval · {pending} pending{est}{jitter}',
+            jitterNote: ' (±20% jitter)',
+            progressInit: 'Preparing…',
+            submitSend: 'Send to Selected Friends',
+            submitSending: 'Sending',
+            submitRetrying: 'Retrying',
+            abortBtn: 'Abort',
+            resetRoundBtn: 'New Round',
+            resetRoundTitle: 'Clear sent and retryable failure records for this round while keeping selection, exclusions, and comment-denied records',
+            viewFailedBtn: 'View Failed / Pending',
+            clearLogBtn: 'Clear Log',
+            quickSelectLabel: 'Quick Select',
+            selectAllBtn: 'Select All',
+            invertSelBtn: 'Invert Visible',
+            selectOnlineBtn: 'Online / In-Game Only',
+            selectVisibleBtn: 'Add Visible',
+            unselectVisibleBtn: 'Remove Visible',
+            clearSelBtn: 'Clear Selection',
+            drawerAdvancedSummary: '📂 Profiles · Exclusion List · Failed Export / Import & Tools',
+            schemeLabel: 'Profiles',
+            schemeDefaultOpt: '— Select Profile —',
+            schemeEmptyOpt: '{name} (empty)',
+            schemeCountOpt: '{name} ({n})',
+            schemeNamePlaceholder: 'Profile name, e.g. Cleanup',
+            schemeSaveBtn: 'Save Profile',
+            schemeLoadBtn: 'Load Profile',
+            schemeExcludeBtn: 'Load as Excluded',
+            schemeDelBtn: 'Delete Profile',
+            excludeMaintLabel: 'Exclusions & Tools',
+            saveExcludeBtn: 'Exclude Unchecked',
+            clearExcludeBtn: 'Clear Excluded',
+            saveSelBtn: 'Save Selection',
+            restoreSelLink: 'Restore Selection',
+            exportFailedBtn: 'Export Failed',
+            importFailedBtn: 'Import Failed',
+            purgeNaBtn: 'Purge Denied',
+            autoSelectOpenLabel: 'Auto-select all on empty open',
+            autoSelectOpenTitle: 'Disabled by default to prevent accidental mass selection; when enabled, opening with an empty selection selects all non-excluded friends',
+            drawerHelpSummary: '❓ Rules & Safety Guardrails (click to expand)',
+            helpItems: ({ delayMin, delayMax }) => [
+                'By default on fresh install, selection stays empty and manage mode is not forced to avoid accidents. Click Select All / Online Only / Invert or Steam Manage Friends to begin (or enable Auto-select all on empty open above).',
+                'New Round clears only completed and retryable failures for the current pass while preserving selection, exclusions, pending-verification, and comment-denied records.',
+                'Manage exclusions with Exclude Unchecked, Load as Excluded, and Clear Excluded. Select All selects every non-excluded friend, including cards loaded later.',
+                'Invert Visible / Add Visible / Remove Visible affect only currently visible cards (not hidden by Steam search filter) and retain unloaded friends. Online / In-Game Only switches to currently visible online/in-game non-excluded friends.',
+                `Delay ranges from ${delayMin} to ${delayMax}s (persisted), with optional ±20% jitter and HTTP 429 auto-cooldown. Error detection supports both Simplified Chinese and English Steam UIs; 2 consecutive unrecognized rejections auto-pause.`,
+                'Standard sending and default Retry All skip "may already be sent" items. In-flight protection writes each ID before requesting; 2 consecutive unknown receipts or any unknown HTTP 403 auto-pause for manual check.',
+                'Export/Import supports script JSON and legacy arrays (quote 17-digit SteamIDs as JSON strings); imports automatically skip already-completed friends.',
+                'Acceptable Use: Strictly for friendly greetings among Steam friends only. Spam, harassment, phishing, commercial ads, abuse, and any illegal use are strictly prohibited; all risks rest solely with the user.'
+            ],
+            disclaimerBanner: '⚖️ Disclaimer: For friendly greetings among Steam friends only. Spam, harassment, phishing, commercial ads, abuse, and any illegal use are strictly prohibited. Provided "AS IS"; all risks and liabilities rest solely with the user.',
+            priorUncertainNote: ' (prior request may already be sent; verification needed)',
+            errWaitIdle: 'Please wait until the current task finishes or is aborted',
+            navReasonAccount: 'account-changed',
+            navReasonJobEnd: 'job-finished',
+            navReasonStart: 'startup',
+            navReasonClick: 'nav-click',
+            navReasonRestore: 'pageshow',
+            navReasonContainer: 'container-changed',
+            navReasonList: 'list-replaced',
+            errRemoveWhilePosting: 'Cannot remove friends while posting; please abort first',
+            confirmRemoveFriends: 'Remove the {n} selected friend(s) from your Steam friends list?\n\nThis action cannot be undone.',
+            removeBtnTitle: 'Clicking prompts a confirmation dialog before removing friends',
+            logListEmptyKeepSaved: 'Friends list is still empty; kept previously saved selection',
+            logDefaultSelectedAll: 'Selected all {selectedN} friend(s)',
+            logDefaultSelectedExcluded: ' (excluded {excludedN})',
+            logDefaultSelectedNew: ', newly ticked {newlyTicked}',
+            logNoSavedSelection: 'No saved selection found. Select friends or click "Save Selection" first',
+            logRestoredSelection: 'Restored selection {found}/{total}',
+            logRestoredMissing: ' ({missing} not found in current list; record retained)',
+            logAutoRestoreFailed: 'Auto-restore failed (friends list may still be loading); click "Restore Selection" to retry',
+            logListEmptyKeepWork: 'Friends list is still empty; kept working selection',
+            confirmClearOnSave: 'No friends are currently checked. Saving will clear the stored selection. Continue?',
+            logSavedSelection: 'Saved selection of {total} friend(s) ({retained} unloaded retained)',
+            logNoVisibleCards: 'No visible friend cards; selection unchanged',
+            logInvertedSel: '🔀 Inverted {total} visible card(s): +{ticked} ticked, -{unticked} unticked ({selected} total selected)',
+            logOnlineOnly: '🟢 Selected {count} visible online/in-game friend(s)',
+            logOnlineOnlyEx: ' (skipped {ex} excluded)',
+            logAddedVisible: '➕ Added {vis} visible card(s) to selection (+{changed} new, {total} total)',
+            logAddedVisibleEx: '; {ex} excluded (auto-skipped when sending)',
+            logRemovedVisible: '➖ Removed {vis} visible card(s) from selection (-{changed} removed, {total} left)',
+            logResetNothingUncertain: 'No sent or retryable failure records to reset; {n} pending-verification record(s) kept — please check those profiles first',
+            logResetNothingNa: 'No sent or retryable failure records to reset ({n} comment-denied record(s) kept)',
+            logResetNothingEmpty: 'No sent or failed records for this round; ready to send',
+            confirmResetTitle: 'Reset this round\'s progress and start a new round?',
+            confirmResetDone: '- Clear completed records: {n}',
+            confirmResetClearable: '- Clear retryable failures (rate-limit / general): {n}',
+            confirmResetKeepSel: '- Keep current selection ({sel}) and exclusion list ({ex})',
+            confirmResetKeepUncertain: '- Keep pending-verification anti-duplicate records: {n}',
+            confirmResetKeepNa: '- Keep comment-denied auto-skip records: {n}',
+            keptUncertainNote: 'kept {n} pending verification',
+            keptNaNote: 'kept {n} comment-denied',
+            logResetDone: '🔄 Reset round progress (kept {sel} selected{notes}); ready for a new round',
+            alertSchemeNameRequired: 'Please enter a profile name, e.g. Weekend',
+            alertSchemeNameTooLong: 'Profile name must be 40 characters or fewer',
+            confirmSaveEmptyScheme: '0 friends are checked; this will save an empty profile "{name}".\nLoading it later clears checkboxes without altering your current selection ({sel}) now. Continue?',
+            confirmOverwriteScheme: 'Profile "{name}" already exists ({oldN}). Overwrite with {newN} friend(s)?',
+            logSavedEmptyScheme: 'Saved empty profile "{name}" (clears checkboxes when loaded)',
+            logSavedScheme: 'Saved profile "{name}" with {n} friend(s)',
+            logSavedSchemeRetained: ' ({n} unloaded retained)',
+            alertSelectSchemeLoad: 'Select a profile to load first',
+            alertSchemeNotFound: 'Profile "{name}" not found',
+            confirmLoadEmptyScheme: 'Loading empty profile "{name}" will clear all checkboxes and your current selection ({sel}).\nSent history is kept. Continue?',
+            confirmLoadScheme: 'Loading "{name}" ({n}) will replace your current selection ({sel}).\nSent history is kept. Continue?',
+            logLoadedEmptyScheme: 'Loaded empty profile "{name}"; selection cleared',
+            logLoadedScheme: 'Loaded profile "{name}" ({n} friend(s))',
+            alertSelectSchemeExclude: 'Select a profile to load as exclusions first',
+            confirmLoadSchemeExclude: 'Load profile "{name}" ({n}) as the exclusion list?\nSelect All will skip them and select all other friends. Continue?',
+            logLoadedSchemeExclude: 'Loaded profile "{name}" as exclusion list ({n} friend(s))',
+            logListEmptyKeepExclude: 'Friends list is still empty; kept exclusion list',
+            confirmClearExcludeSave: 'Every friend is checked; saving will clear the exclusion list. Continue?',
+            logSavedUncheckedExclude: 'Saved {unchecked} unchecked friend(s) as excluded ({retained} unloaded retained)',
+            logExcludeAlreadyEmpty: 'Exclusion list is already empty',
+            confirmClearExclude: 'Clear exclusion list ({n} friend(s))?\nSelect All will include everyone afterward.',
+            logClearedExclude: 'Cleared exclusion list',
+            alertSelectSchemeDel: 'Select a profile to delete first',
+            confirmDelScheme: 'Delete profile "{name}"?\nYour active selection will not be deleted.',
+            logDeletedScheme: 'Deleted profile "{name}"',
+            alertTplEmpty: 'Enter a comment in the text box before saving a template',
+            promptTplName: 'Enter template name (e.g. Holiday):',
+            alertTplTooLong: 'Template name must be 30 characters or fewer',
+            confirmOverwriteTpl: 'Template "{name}" already exists. Overwrite with the current text?',
+            logSavedTpl: '💾 Saved template "{name}"',
+            alertSelectTplDel: 'Select a template to delete first',
+            alertTplNotFound: 'Template "{name}" not found',
+            confirmDelTpl: 'Delete template "{name}"?',
+            logDeletedTpl: '🗑️ Deleted template "{name}"',
+            badgeExcluded: '🚫 Excluded',
+            badgeUncertain: '⚠️ Verify',
+            badgeDenied: '🔒 Denied',
+            badgeFailed: '❌ Failed',
+            badgeSent: '✓ Sent',
+            confirmClearSelWarn: '\n⚠️ Warning: {n} pending-verification ("may already be sent") record(s) will no longer be auto-skipped!',
+            confirmClearSel: 'Clear active selection?\n(Also clears sent and failed logs; saved profiles remain intact.){warn}',
+            logClearedSel: 'Cleared active selection, sent records, and failed records (saved profiles kept)',
+            resolvedConfirmed: '✓ Confirmed sent',
+            resolvedSkipped: '⏭️ Skipped',
+            logConfirmedSent: '✓ Marked {link} as delivered / completed',
+            logSkippedOne: '⏭️ Skipped {link}, marked as completed',
+            logNoSkipOnlyNa: '⏭️ {n} comment-denied record(s) are auto-skipped; unchanged',
+            logNoSkipEmpty: 'No failed records to skip',
+            confirmSkipAll: 'Mark {n} failed / pending record(s) as completed?{naNote}',
+            confirmSkipAllNaNote: '\n({n} comment-denied record(s) are auto-skipped and unchanged)',
+            logSkippedAll: '⏭️ Marked {n} failed / pending record(s) as completed{naNote}',
+            logSkippedAllNaNote: '; {n} comment-denied unchanged',
+            toggleExpand: 'Expand',
+            toggleCollapse: 'Collapse',
+            pillSelected: 'Selected {n}',
+            pillSelectedVis: ' ({vis} visible)',
+            pillPending: 'Pending {n}',
+            pillPendingTitle: 'Click to start sending now',
+            pillExcluded: 'Excluded {n}',
+            pillExcludedTitle: 'Click to expand exclusion settings',
+            pillFailed: '⚠️ Actionable {n}',
+            pillFailedTitle: 'Click to inspect failed / pending records',
+            pillNa: '🚫 Denied {n}',
+            pillNaTitle: 'Click to inspect comment-denied records',
+            counterSaved: 'Saved selection: {n}',
+            counterEmpty: '(No selection saved)',
+            counterVis: ' | Checked {n}',
+            counterScheme: ' | Profile "{name}"',
+            counterAccount: ' | Account {acc}',
+            counterEx: ' | Excluded {n}',
+            counterFail: ' | ⚠️ {n} failed/pending',
+            counterNa: ' | 🚫 {n} denied (hidden)',
+            idLinkTitle: 'Open {target}\'s Steam profile in a new tab',
+            skipLabels: {
+                excluded: 'excluded',
+                completed: 'completed',
+                notAllowed: 'denied',
+                uncertain: 'pending verification',
+                other: 'other failed',
+                unavailable: 'stale selection/failure'
+            },
+            skipItem: '{count} {label}',
+            skipJoiner: ', ',
+            progressStatus: 'Progress {done}/{total} ({pct}%)',
+            progressInFlight: ' · Requesting…',
+            progressCooldown: ' · ⏳ Rate-limit cooldown: retrying in {sec}s',
+            progressInterval: ' · Next in {sec}s',
+            progressEta: ' · ETA ~{dur}',
+            titlePosting: '[{done}/{total}] Commenting - {orig}',
+            errLockNoSupport: 'Browser does not support Web Locks or IndexedDB',
+            errLockCantOpen: 'Browser failed to open cross-tab lock',
+            errInflightInvalid: 'Unrecognized in-flight SteamID record',
+            recoverUncertainReason: 'Pending verification (may already be sent): previous page failed to save a final receipt. Please check this profile first.',
+            alertReconfirmAccount: 'Please reconfirm on the current account\'s friends page',
+            alertOtherTabBusy: 'Another tab for this account is currently busy; please wait until that batch completes',
+            alertLockStorageFailed: 'Could not lock or save progress for this account; check browser storage and retry',
+            noticeWaitingAccount: 'Waiting for Steam account info. If the page has finished loading, please refresh.',
+            noticeStorageBlocked: 'Browser cannot access local storage for account records. Please allow site storage and refresh.',
+            noticeOpeningAccount: 'Loading friend records for current account…',
+            confirmLegacyClaim: 'Legacy data without an owner account was found. Does it belong to Steam account {account}?\n\nOK: Use legacy records.\nCancel: Start an isolated store for this account.',
+            jobStats: 'Success {success} · Denied {denied} · Rejected {rejected} · Verify {uncertain} · Skipped {skipped}',
+            jobDoneSend: 'Finished',
+            jobDoneRetry: 'Retry finished',
+            logJobSummary: '{label} | {stats} | Undispatched {remain}',
+            progressDoneText: '{label} · {stats}',
+            titleAborted: '[⚠️Aborted] {orig}',
+            titlePaused: '[⚠️Paused] {orig}',
+            titleDone: '[✅Done {ok}/{total}] {orig}',
+            logTotalCompleted: 'Total completed in round: {count}',
+            logReadProgressErr: 'Unable to read local progress; verify this friend\'s receipt once storage recovers',
+            stopAborted: 'Aborted',
+            logAbortWaiting: 'Queue stopped; waiting for the current request to settle',
+            unknownError: 'Unknown error',
+            rate429Reason: 'Rate limited (HTTP 429) {reason}',
+            formatText: 'text',
+            replyNoteFormat: 'Received {format} response without a recognized reason',
+            replyNoteEmpty: 'Empty response body',
+            uncertain403Reason: 'Pending verification (may already be sent, HTTP 403). {note}',
+            uncertain403Stop: 'Paused — please check this friend\'s profile comments first',
+            uncertainNetReason: 'Network error (may already be sent, HTTP {status}, {hint}) {reason}',
+            uncertainFallbackHint: 'unconfirmed receipt',
+            uncertainCatchReason: 'Network error (may already be sent; request returned no receipt)',
+            resolvedSuccess: '✅ Sent',
+            logPostSuccess: '{prefix} ✅ Confirmed sent',
+            stopAuth: 'Paused — verify signed-in account and permissions',
+            logPostAuth: '{prefix} {reason}. Progress and remaining recipients preserved',
+            stopConsecutiveUncertain: 'Paused after 2 consecutive unconfirmed receipts; please verify before continuing',
+            inlineOpenComments: '[Open Comments]',
+            inlineConfirmSent: '[Confirm Sent]',
+            inlineRetryOne: '[Retry This]',
+            logPostUncertain: '{prefix} ⚠️ {reason}. Kept for verification; skipped by normal send and default retry {actions}',
+            logPostDenied: '{prefix} ⏭️ Auto-skipped (comments denied) {reason}{prior}',
+            stopRateRetry: 'Paused — still rate-limited after cooldown; please try again later',
+            stopRateFirst: 'Paused — Steam rate-limited comment posting',
+            stopConsecutiveRejected: 'Paused after 2 consecutive unrecognized rejections; check Steam language or account state',
+            stopQueueStorageRead: 'Paused — unable to read/write progress in local storage',
+            stopAccountChanged: 'Paused — signed-in account or session changed; please verify and retry',
+            stopInflightWrite: 'Paused — could not write in-flight guard to local storage; item not dispatched',
+            logCooldownWait: '{idx}/{total} | {link} ⏳ Rate limited; cooling down {sec}s before retrying (click Abort anytime)',
+            stopReceiptSave: 'Paused — failed to save receipt; please check this friend\'s profile',
+            stopCatchUncertain: 'Paused — please check this friend\'s profile comments',
+            logNoExport: 'No failed or pending records to export',
+            logExported: 'Exported {count} failed record(s) → {filename}',
+            errInvalidJson: 'Invalid JSON file',
+            errUnrecognizedImport: 'Unrecognized failed-records format',
+            importedReason: 'Imported record',
+            alertImportNotReady: 'Please import on your friends page after sending finishes',
+            importNumericNote: 'skipped {n} numeric ID(s) — export 17-digit IDs as quoted JSON strings',
+            importInvalidNote: 'skipped {n} invalid item(s)',
+            alertImportNoValidIds: 'No valid SteamIDs found ({notes})',
+            alertImportEmpty: 'No failed records found in file',
+            importCompletedNote: 'skipped {n} completed',
+            alertImportNoneApplicable: 'No applicable failed records to import{note}.',
+            importFileLabel: '\nFile: {filename}',
+            importMergeNote: 'added {added}, updated {updated}{skipNote}',
+            confirmImport: 'Import {count} failed record(s)?\n{mergeNote}{fileLabel}\n\nProceed?',
+            logImported: 'Imported {count} failed record(s) ({mergeNote})',
+            alertAbortBeforeImport: 'Currently posting/retrying; please click Abort first',
+            alertImportContextChanged: 'Task or account changed; please import again',
+            alertImportFailed: 'Import failed: {msg}',
+            alertFileReadFailed: 'Failed to read file',
+            logNoNaToPurge: 'No comment-denied records to remove',
+            logNaSkippedUncertain: 'ℹ️ Kept {n} comment-denied record(s) with prior "may already be sent" warnings (not purged)',
+            logNaSkippedUncertainNote: ' (kept {n} with prior "may already be sent" warning)',
+            confirmPurgeNa: 'Remove {n} comment-denied record(s) from the failed list and mark as completed?\nSelection, exclusions, and other failures stay untouched.\nContinue?',
+            logPurgedNa: '🗑️ Removed {n} comment-denied record(s) and marked completed',
+            logFailedEmpty: 'No failed or pending records',
+            linkImportFailedRecord: 'Import Failed Records',
+            logFailedHeader: '━━━━━━ Failed / Pending ({n}) ━━━━━━',
+            linkExportFailed: 'Export Failed',
+            linkImportFailed: 'Import Failed',
+            includeUncertainLabel: 'Include {n} possibly-sent (may duplicate)',
+            linkRetryAll: 'Retry All',
+            linkSkipAll: '⏭️ Skip All',
+            linkRetryOne: 'Retry',
+            linkSkipOne: '⏭️ Skip',
+            linkRemoveOne: 'Remove',
+            naBlockHeader: '🚫 Comment-denied (auto-skipped): {n} hidden ',
+            linkPurgeNaAll: 'Remove All',
+            logFailedFooterNote: 'Retry All handles rate-limited items by default. Check pending-verification items on profiles before single/batch retry. Comment-denied items are auto-skipped.',
+            alertAlreadyPosting: 'A posting task is already running; abort or wait for it to finish',
+            alertNotFriendsPage: 'Please wait until the friends list finishes loading',
+            noEligibleRecipients: 'No eligible recipients',
+            alertNoMessage: 'Please enter a comment message first',
+            alertEmptyRenderedName: 'Some friends have no readable nickname so {name} renders empty. Add text or use {name|friend}',
+            alertNoSessionId: 'Please check your login state and refresh the page',
+            actionSend: 'send',
+            actionRetry: 'retry',
+            confirmPlanSummary: 'Ready to {action} for {total} friend(s), {sec}s interval{est}{jitter}.',
+            confirmSingleTarget: 'Friend {target}',
+            previewJoiner: ', ',
+            previewEtc: ' and {total} total',
+            confirmPreviewList: 'Recipients: {list}',
+            confirmMsgTooLong: '⚠️ Message is {len} chars (over {max} common limit) and may be rejected.',
+            confirmNamePreview: 'First rendered preview: {sample}',
+            confirmNameRemarkWarn: 'Verify the rendered nickname contains no private alias before sending.',
+            confirmNameMissingCount: '{n} friend(s) lack cached nicknames (fallback will be used).',
+            confirmAbsentCount: '{n} saved recipient(s) are not currently shown in the visible friends list.',
+            confirmUncertainWarn: 'Includes {n} possibly-sent friend(s). Retrying may post duplicates — check first.',
+            confirmSkippedLine: 'Skipped: {skipped}',
+            confirmStartQuestion: 'Start now?',
+            alertContextChangedBeforeStart: 'Account or page changed; please confirm again',
+            logStartJob: 'Starting {action} for {total} friend(s)',
+            logStartJobSkipped: '; skipped: {skipped}',
+            stopPageHide: 'Page closed — friends without saved receipts will be flagged for verification next time'
+        }
+    };
+
+    function t(key, vars = {}) {
+        const lang = currentLang();
+        const dict = I18N[lang] || I18N.zh;
+        let tpl = dict[key];
+        if (tpl === undefined) tpl = I18N.zh[key];
+        if (typeof tpl === 'function') return tpl(vars);
+        return String(tpl ?? key).replace(/\{(\w+)\}/g, (full, k) =>
+            Object.prototype.hasOwnProperty.call(vars, k) && vars[k] !== undefined && vars[k] !== null
+                ? String(vars[k])
+                : full);
+    }
+
+    function priorUncertainNote() {
+        return t('priorUncertainNote');
+    }
+
+    function isJitterEnabled() {
+        const $el = $('#fp_jitter');
+        if ($el.length) return $el.prop('checked') === true;
+        return loadPrefs().jitter === true;
+    }
+
+    function isAutoCooldownEnabled() {
+        const $el = $('#fp_auto_cooldown');
+        if ($el.length) return $el.prop('checked') === true;
+        return loadPrefs().autoCooldown === true;
+    }
+
+    function isAutoSelectOnOpenEnabled() {
+        const $el = $('#fp_auto_select_open');
+        if ($el.length) return $el.prop('checked') === true;
+        return loadPrefs().autoSelectOnOpen === true;
+    }
+
+    function clampDelay(n) {
+        if (n == null || n === '') return DELAY_DEFAULT;
+        const v = Number(n);
+        if (!Number.isFinite(v)) return DELAY_DEFAULT;
+        return Math.min(DELAY_MAX, Math.max(DELAY_MIN, Math.round(v)));
+    }
+
+    function getDelaySec() {
+        const fromUi = parseFloat($('#fp_delay').val());
+        if (Number.isFinite(fromUi)) return clampDelay(fromUi);
+        try {
+            return clampDelay(localStorage.getItem(DELAY_KEY));
+        } catch {
+            return DELAY_DEFAULT;
+        }
+    }
+
+    function computeNextDelayMs() {
+        const baseMs = getDelaySec() * 1000;
+        if (!isJitterEnabled()) return baseMs;
+        return Math.max(1000, Math.round(baseMs * (0.8 + Math.random() * 0.4)));
+    }
+
+    function setDelaySec(n) {
+        const v = clampDelay(n);
+        try { localStorage.setItem(DELAY_KEY, String(v)); } catch { /* ignore */ }
+        const $el = $('#fp_delay');
+        if ($el.length && String($el.val()) !== String(v)) $el.val(v);
+        updateDelayHint();
+        return v;
+    }
+
+    function waitEstimate(count, sec) {
+        return t('waitEstimate', { count, sec });
+    }
+
+    function formatDuration(sec) {
+        const s = Math.max(0, Math.round(sec));
+        if (s < 60) return t('durSec', { s });
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        if (m < 60) {
+            return r ? t('durMinSec', { m, r: String(r).padStart(2, '0') }) : t('durMin', { m });
+        }
+        const h = Math.floor(m / 60);
+        const rm = m % 60;
+        return t('durHourMin', { h, m: rm });
+    }
+
+    function updateDelayHint() {
+        const $hint = $('#fp_delay_hint');
+        if (!$hint.length) return;
+        const sec = getDelaySec();
+        const pending = computePostingPlan('send').ids.length;
+        $hint.text(t('delayHint', {
+            sec,
+            pending,
+            est: waitEstimate(pending, sec),
+            jitter: isJitterEnabled() ? t('jitterNote') : ''
+        }));
+    }
+
+    function setDocumentTitle(text) {
+        if (!_titlePatched) {
+            _origTitle = document.title || '';
+            _titlePatched = true;
+        }
+        document.title = text;
+    }
+
+    function restoreDocumentTitle() {
+        if (!_titlePatched) return;
+        document.title = _origTitle;
+        _titlePatched = false;
+    }
+
+    /* ══════════════════════════════════════════
+       当前账号的本地名单、昵称缓存与草稿模板
+    ══════════════════════════════════════════ */
+    function idStore(key) {
+        function load() {
+            const raw = localStorage.getItem(scoped(key));
+            try { return new Set(JSON.parse(raw || '[]')); } catch { return new Set(); }
+        }
+        function replace(ids) {
+            localStorage.setItem(scoped(key), JSON.stringify([...ids]));
+        }
+        function addMany(ids) {
+            const stored = load();
+            const previous = stored.size;
+            for (const id of ids) stored.add(id);
+            if (stored.size !== previous) replace(stored);
+        }
+        return {
+            load, replace, addMany,
+            add(id) { addMany([id]); },
+            remove(id) { const stored = load(); if (stored.delete(id)) replace(stored); },
+            clear() { localStorage.removeItem(scoped(key)); },
+            size() { return load().size; }
+        };
+    }
+
+    const Store = idStore(STORE_KEY);
+    const SentStore = idStore(SENT_KEY);
+    const ExcludeStore = idStore(EXCLUDE_KEY);
+    const KnownStore = idStore(KNOWN_KEY);
+
+    const FailedStore = {
+        load() {
+            const raw = localStorage.getItem(scoped(FAILED_KEY));
+            try { return new Map(JSON.parse(raw || '[]')); } catch { return new Map(); }
+        },
+        save(map) { localStorage.setItem(scoped(FAILED_KEY), JSON.stringify([...map])); },
+        add(id, reason) { const m = this.load(); m.set(id, reason); this.save(m); },
+        remove(id) { const m = this.load(); if (m.delete(id)) this.save(m); },
+        merge(entries) {
+            const m = this.load();
+            for (const [id, reason] of entries) m.set(String(id), String(reason));
+            this.save(m);
+            return m;
+        },
+        clear() { localStorage.removeItem(scoped(FAILED_KEY)); },
+        size() { return this.load().size; }
+    };
+
+    const FAILED_EXPORT_KIND = 'steam-friends-poster-failed';
+
+    let _nameMemScope = null;
+    let _nameMemMap = new Map();
+    const NAME_CACHE_CAP = 2500;
+
+    const NameStore = {
+        _syncScope() {
+            const scope = scoped(nameCacheKey);
+            if (_nameMemScope === scope) return _nameMemMap;
+            _nameMemScope = scope;
+            _nameMemMap = new Map();
+            try {
+                const raw = JSON.parse(localStorage.getItem(scope) || '[]');
+                if (Array.isArray(raw)) {
+                    for (const item of raw) {
+                        if (Array.isArray(item) && isSteamId64(item[0]) && typeof item[1] === 'string' && item[1]) {
+                            _nameMemMap.set(item[0], item[1].slice(0, 64));
+                        }
+                    }
+                }
+            } catch { /* ignore */ }
+            return _nameMemMap;
+        },
+        _save(map) {
+            while (map.size > NAME_CACHE_CAP) {
+                const firstKey = map.keys().next().value;
+                if (firstKey === undefined) break;
+                map.delete(firstKey);
+            }
+            try {
+                localStorage.setItem(scoped(nameCacheKey), JSON.stringify([...map]));
+            } catch { /* ignore */ }
+        },
+        get(id) {
+            if (!isSteamId64(id)) return '';
+            return this._syncScope().get(id) || '';
+        },
+        rememberMem(id, name) {
+            if (!isSteamId64(id) || !name) return;
+            this._syncScope().set(id, name.slice(0, 64));
+        },
+        putMany(entries) {
+            const map = this._syncScope();
+            let dirty = false;
+            for (const [id, rawName] of entries) {
+                if (!isSteamId64(id)) continue;
+                const name = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 64);
+                if (!name) continue;
+                if (map.get(id) !== name) {
+                    map.set(id, name);
+                    dirty = true;
+                }
+            }
+            if (dirty) this._save(map);
+        },
+        resetMem() {
+            _nameMemScope = null;
+            _nameMemMap = new Map();
+        }
+    };
+
+    function loadDraft() {
+        try {
+            return localStorage.getItem(scoped(draftKey)) || '';
+        } catch {
+            return '';
+        }
+    }
+
+    let _draftTimer = null;
+    let _pendingDraft = null;
+    let _pendingDraftScope = '';
+
+    function saveDraft(text) {
+        clearTimeout(_draftTimer);
+        _draftTimer = null;
+        _pendingDraft = null;
+        _pendingDraftScope = '';
+        try {
+            const key = scoped(draftKey);
+            if (text) localStorage.setItem(key, text);
+            else localStorage.removeItem(key);
+        } catch { /* ignore */ }
+    }
+
+    function scheduleSaveDraft(text) {
+        _pendingDraft = String(text || '');
+        _pendingDraftScope = accountSuffix;
+        clearTimeout(_draftTimer);
+        _draftTimer = setTimeout(flushDraft, 300);
+    }
+
+    function flushDraft() {
+        clearTimeout(_draftTimer);
+        _draftTimer = null;
+        if (_pendingDraft === null) return;
+        const text = _pendingDraft;
+        const scopeSuffix = _pendingDraftScope;
+        _pendingDraft = null;
+        _pendingDraftScope = '';
+        try {
+            const key = draftKey + scopeSuffix;
+            if (text) localStorage.setItem(key, text);
+            else localStorage.removeItem(key);
+        } catch { /* ignore */ }
+    }
+
+    const TemplateStore = {
+        _load() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(templatesKey) || '{}');
+                return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+            } catch {
+                return {};
+            }
+        },
+        _save(obj) {
+            try { localStorage.setItem(templatesKey, JSON.stringify(obj)); } catch { /* ignore */ }
+        },
+        names() {
+            const loc = currentLang() === 'en' ? 'en' : 'zh';
+            return Object.keys(this._load()).sort((a, b) => a.localeCompare(b, loc));
+        },
+        get(name) {
+            const rec = this._load()[name];
+            if (typeof rec === 'string') return rec;
+            if (rec && typeof rec.text === 'string') return rec.text;
+            return null;
+        },
+        has(name) { return this.get(name) !== null; },
+        put(name, text) {
+            const all = this._load();
+            all[name] = { text: String(text), updatedAt: Date.now() };
+            this._save(all);
+        },
+        remove(name) {
+            const all = this._load();
+            delete all[name];
+            this._save(all);
+        }
+    };
+
+    const SchemeStore = {
+        _load() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(scoped(SCHEMES_KEY)) || '{}');
+                return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+            } catch {
+                return {};
+            }
+        },
+        _save(obj) { localStorage.setItem(scoped(SCHEMES_KEY), JSON.stringify(obj)); },
+        names() {
+            const loc = currentLang() === 'en' ? 'en' : 'zh';
+            return Object.keys(this._load()).sort((a, b) => a.localeCompare(b, loc));
+        },
+        get(name) {
+            const rec = this._load()[name];
+            if (!rec) return null;
+            if (Array.isArray(rec)) return { ids: rec, updatedAt: 0 };
+            if (rec && Array.isArray(rec.ids)) return rec;
+            return null;
+        },
+        has(name) { return !!this.get(name); },
+        put(name, ids) {
+            const all = this._load();
+            all[name] = { ids: [...new Set(ids)], updatedAt: Date.now() };
+            this._save(all);
+            this.setCurrent(name);
+        },
+        remove(name) {
+            const all = this._load();
+            delete all[name];
+            this._save(all);
+            if (this.current() === name) localStorage.removeItem(scoped(SCHEME_CURRENT_KEY));
+        },
+        current() { return localStorage.getItem(scoped(SCHEME_CURRENT_KEY)) || ''; },
+        setCurrent(name) {
+            if (name) localStorage.setItem(scoped(SCHEME_CURRENT_KEY), name);
+            else localStorage.removeItem(scoped(SCHEME_CURRENT_KEY));
+        }
+    };
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+
+    /* ══════════════════════════════════════════
+       通用：Steam 好友块 / 昵称提取 / 管理模式
+    ══════════════════════════════════════════ */
+    function getSteamId(el) {
+        if (!el) return '';
+        return el.getAttribute('data-steamid')
+            || el.getAttribute('data-steamID')
+            || '';
+    }
+
+    function friendBlocks() {
+        return document.querySelectorAll('.friend_block_v2[data-steamid]');
+    }
+
+    function extractFirstLineText(rootEl, dropSelector) {
+        if (!rootEl) return '';
+        const clone = rootEl.cloneNode(true);
+        clone.querySelectorAll(dropSelector).forEach(node => node.remove());
+        const parts = [];
+        let stopped = false;
+        function walk(node) {
+            if (stopped) return;
+            for (const child of node.childNodes) {
+                if (stopped) return;
+                if (child.nodeType === 3) {
+                    parts.push(child.nodeValue || '');
+                } else if (child.nodeType === 1) {
+                    if (child.tagName === 'BR') {
+                        stopped = true;
+                        return;
+                    }
+                    walk(child);
+                }
+            }
+        }
+        walk(clone);
+        return parts.join('').replace(/\s+/g, ' ').trim().slice(0, 64);
+    }
+
+    function extractCardName(el, includeRemark = false) {
+        if (!el) return '';
+        const baseDrop = '.friend_small_text, .friend_game_link, .friend_status_offline, .friend_status_online, .friend_status_in-game';
+        const drop = includeRemark ? baseDrop : baseDrop + ', .nickname_block';
+        const nameEl = el.querySelector('.friend_block_name');
+        if (nameEl) {
+            const text = extractFirstLineText(nameEl, drop);
+            if (text) return text;
+        }
+        const contentEl = el.querySelector('.friend_block_content');
+        if (contentEl) {
+            const text = extractFirstLineText(contentEl, drop);
+            if (text) return text;
+        }
+        return '';
+    }
+
+    function isCardFilterVisible(el) {
+        if (!el || !el.isConnected) return false;
+        let cur = el;
+        while (cur && cur.nodeType === 1 && cur !== document.body) {
+            if (cur.hidden || cur.classList.contains('hidden')) return false;
+            if (cur.style && cur.style.display === 'none') return false;
+            cur = cur.parentElement;
+        }
+        if (typeof window.getComputedStyle === 'function') {
+            try {
+                if (window.getComputedStyle(el).display === 'none') return false;
+            } catch { /* ignore */ }
+        }
+        return true;
+    }
+
+    function isCardOnlineOrInGame(el) {
+        if (!el) return false;
+        return el.classList.contains('in-game')
+            || el.classList.contains('online')
+            || !!el.closest('#state_in-game, #state_online');
+    }
+
+    function isManaging() {
+        const $ctn = $('.manage_friend_actions_ctn');
+        if ($ctn.length && $ctn.is(':visible')) return true;
+        if ($('#manage_friends').hasClass('managing')) return true;
+        if ($('.friends_content').hasClass('managing_friends')) return true;
+        return false;
+    }
+
+    function notifySteamSelectionChanged() {
+        ['UpdateManageFriendsState', 'UpdateFriendsSelection', 'OnFriendsSelectionChanged'].forEach((name) => {
+            if (typeof window[name] === 'function') {
+                try { window[name](); } catch { /* Steam 内部函数，忽略 */ }
+            }
+        });
+    }
+
+    /* ══════════════════════════════════════════
+       1. 危险按钮：删除保留并二次确认，其余仍隐藏
+    ══════════════════════════════════════════ */
+    const HIDE_ACTIONS = ['block', 'unblock', 'add_broadcast_moderator'];
+
+    function wrapExecFriendAction() {
+        const fn = window.ExecFriendAction;
+        if (typeof fn !== 'function' || fn._fp_wrapped) return;
+        const orig = fn;
+        const wrapped = function (action) {
+            if (action === 'remove') {
+                if (_posting) return alert(t('errRemoveWhilePosting'));
+                const n = document.querySelectorAll('.friend_block_v2.selected').length;
+                const ok = window.confirm(t('confirmRemoveFriends', { n }));
+                if (!ok) return;
+            }
+            return orig.apply(this, arguments);
+        };
+        wrapped._fp_wrapped = true;
+        window.ExecFriendAction = wrapped;
+    }
+
+    function decorateRemoveButton() {
+        $('.manage_friend_actions_ctn .manage_action').each(function () {
+            const onclick = $(this).attr('onclick') || '';
+            if (!onclick.includes("ExecFriendAction('remove'") && !onclick.includes('ExecFriendAction("remove"')) {
+                return;
+            }
+            const titleText = t('removeBtnTitle');
+            if (this.getAttribute('title') !== titleText) this.setAttribute('title', titleText);
+        });
+    }
+
+    function removeDangerButtons() {
+        wrapExecFriendAction();
+        decorateRemoveButton();
+        $('.manage_friend_actions_ctn .manage_action').each(function () {
+            const onclick = $(this).attr('onclick') || '';
+            if (HIDE_ACTIONS.some(a => onclick.includes(`ExecFriendAction('${a}'`) || onclick.includes(`ExecFriendAction("${a}"`))) {
+                $(this).remove();
+            }
+        });
+    }
+
+    /* ══════════════════════════════════════════
+       2. 开启管理模式
+    ══════════════════════════════════════════ */
+    function ensureManageMode() {
+        wrapExecFriendAction();
+        if (typeof window.ToggleManageFriends === 'function' && !isManaging()) {
+            window.ToggleManageFriends();
+        }
+        removeDangerButtons();
+    }
+
+    /* ══════════════════════════════════════════
+       3. 恢复选取：直接加 selected，禁止用 click（会点进资料或反选）
+    ══════════════════════════════════════════ */
+    let _restoreToken = 0;
+    let _restoreTimer = null;
+    let _restoring = false;
+
+    function cancelRestore() {
+        ++_restoreToken;
+        clearTimeout(_restoreTimer);
+        _restoreTimer = null;
+        _restoring = false;
+    }
+
+    function scheduleRestore(callback, delay) {
+        const token = _restoreToken;
+        const container = document.getElementById('manage_friends');
+        clearTimeout(_restoreTimer);
+        _restoreTimer = setTimeout(() => {
+            if (token !== _restoreToken) return;
+            _restoreTimer = null;
+            if (!_posting && accountMatches() && isFriendsPage() && document.getElementById('manage_friends') === container) callback();
+        }, delay);
+    }
+
+    function applySelectedClass(el) {
+        const changed = !el.classList.contains('selected');
+        if (changed) el.classList.add('selected');
+        const cb = el.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = true;
+        el._fp_wasSelected = true;
+        return changed;
+    }
+
+    function applyUnselectedClass(el) {
+        el.classList.remove('selected');
+        const cb = el.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = false;
+        el._fp_wasSelected = false;
+    }
+
+    function allFriendIds() {
+        const ids = [];
+        friendBlocks().forEach((el) => {
+            const id = getSteamId(el);
+            if (id) ids.push(id);
+        });
+        return ids;
+    }
+
+    function applyDefaultAll(manual = false) {
+        if (_posting || !accountMatches() || !isFriendsPage()) return;
+        cancelRestore();
+        clearManual();
+        let attempts = 0;
+        const maxAttempts = 12;
+
+        const tryApply = () => {
+            attempts++;
+            const blocks = [...friendBlocks()].filter(el => getSteamId(el));
+            if (!blocks.length) {
+                if (attempts < maxAttempts) {
+                    scheduleRestore(tryApply, Math.min(400 + attempts * 150, 1200));
+                } else {
+                    appendLog(t('logListEmptyKeepSaved'));
+                }
+                return;
+            }
+            _restoring = true;
+            ensureManageMode();
+
+            const exclude = ExcludeStore.load();
+            const ids = Store.load();
+            for (const id of exclude) ids.delete(id);
+            let selectedN = 0;
+            let excludedN = 0;
+            let newlyTicked = 0;
+            const namePairs = [];
+            blocks.forEach((el) => {
+                const id = getSteamId(el);
+                if (!id) return;
+                const name = extractCardName(el, false);
+                if (name) namePairs.push([id, name]);
+                if (exclude.has(id)) {
+                    excludedN++;
+                    applyUnselectedClass(el);
+                    return;
+                }
+                ids.add(id);
+                if (applySelectedClass(el)) newlyTicked++;
+                selectedN++;
+            });
+            Store.replace(ids);
+            KnownStore.addMany(blocks.map(getSteamId));
+            NameStore.putMany(namePairs);
+            notifySteamSelectionChanged();
+
+            _restoring = false;
+            updateCounter();
+            if (manual || newlyTicked > 0 || attempts === 1) {
+                let msg = t('logDefaultSelectedAll', { selectedN });
+                if (excludedN > 0) msg += t('logDefaultSelectedExcluded', { excludedN });
+                if (newlyTicked > 0) msg += t('logDefaultSelectedNew', { newlyTicked });
+                appendLog(msg);
+            }
+        };
+
+        tryApply();
+    }
+
+    function needsRestore() {
+        const saved = Store.load();
+        return saved.size > 0 && [...friendBlocks()].some(el => saved.has(getSteamId(el)) &&
+            (!el.classList.contains('selected') || el.querySelector('input[type="checkbox"]')?.checked === false));
+    }
+
+    function restoreSelection(manual = false) {
+        if (_posting || !accountMatches() || !isFriendsPage()) return;
+        cancelRestore();
+        if (!Store.size()) {
+            if (manual) appendLog(t('logNoSavedSelection'));
+            return;
+        }
+
+        let attempts = 0;
+        const maxAttempts = 12;
+
+        const tryRestore = () => {
+            attempts++;
+            _restoring = true;
+            ensureManageMode();
+
+            const savedSet = Store.load();
+            let found = 0;
+            let restoredThisRound = 0;
+            friendBlocks().forEach((el) => {
+                const id = getSteamId(el);
+                if (!id) return;
+                if (savedSet.has(id)) {
+                    found++;
+                    if (applySelectedClass(el)) restoredThisRound++;
+                } else {
+                    applyUnselectedClass(el);
+                }
+            });
+            notifySteamSelectionChanged();
+
+            _restoring = false;
+            const missingInDom = savedSet.size - found;
+            if (missingInDom > 0 && attempts < maxAttempts) {
+                const delay = Math.min(400 + attempts * 150, 1200);
+                scheduleRestore(tryRestore, delay);
+                return;
+            }
+
+            updateCounter();
+            if (manual || restoredThisRound > 0) {
+                let msg = t('logRestoredSelection', { found, total: savedSet.size });
+                if (missingInDom > 0) msg += t('logRestoredMissing', { missing: missingInDom });
+                appendLog(msg);
+            } else if (!manual && attempts >= maxAttempts && found === 0) {
+                appendLog(t('logAutoRestoreFailed'));
+            }
+        };
+
+        tryRestore();
+    }
+
+    function mergeVisibleSelection(checked) {
+        const result = Store.load();
+        const visible = new Set(allFriendIds());
+        for (const id of visible) result.delete(id);
+        const retained = result.size;
+        for (const id of checked) result.add(id);
+        return { ids: [...result], retained, visible: visible.size };
+    }
+
+    function saveCurrentSelection() {
+        const { ids, retained, visible } = mergeVisibleSelection(collectVisualIds());
+        if (!visible) return appendLog(t('logListEmptyKeepWork'));
+        if (!ids.length && !confirm(t('confirmClearOnSave'))) return;
+        Store.replace(ids);
+        updateCounter();
+        appendLog(t('logSavedSelection', { total: ids.length, retained }));
+    }
+
+    function collectVisualIds() {
+        const ids = [];
+        friendBlocks().forEach((el) => {
+            if (!el.classList.contains('selected')) return;
+            const id = getSteamId(el);
+            if (id) ids.push(id);
+        });
+        return ids;
+    }
+
+    function clearVisualSelection() {
+        friendBlocks().forEach(applyUnselectedClass);
+        notifySteamSelectionChanged();
+    }
+
+    function invertVisibleSelection() {
+        const blocks = [...friendBlocks()].filter(el => getSteamId(el) && isCardFilterVisible(el));
+        if (!blocks.length) return appendLog(t('logNoVisibleCards'));
+        cancelRestore();
+        markManual();
+        _restoring = true;
+        ensureManageMode();
+        const selected = Store.load();
+        let ticked = 0;
+        let unticked = 0;
+        for (const el of blocks) {
+            const id = getSteamId(el);
+            if (selected.has(id)) {
+                selected.delete(id);
+                applyUnselectedClass(el);
+                unticked++;
+            } else {
+                selected.add(id);
+                applySelectedClass(el);
+                ticked++;
+            }
+        }
+        Store.replace(selected);
+        notifySteamSelectionChanged();
+        _restoring = false;
+        updateCounter();
+        appendLog(t('logInvertedSel', { total: blocks.length, ticked, unticked, selected: selected.size }));
+    }
+
+    function selectOnlineOnly() {
+        const allBlocks = [...friendBlocks()].filter(el => getSteamId(el));
+        if (!allBlocks.length) return appendLog(t('logListEmptyKeepWork'));
+        cancelRestore();
+        markManual();
+        _restoring = true;
+        ensureManageMode();
+        const exclude = ExcludeStore.load();
+        const onlineIds = [];
+        let excludedSkipped = 0;
+        for (const el of allBlocks) {
+            const id = getSteamId(el);
+            if (isCardFilterVisible(el) && isCardOnlineOrInGame(el)) {
+                if (exclude.has(id)) {
+                    excludedSkipped++;
+                    applyUnselectedClass(el);
+                } else {
+                    onlineIds.push(id);
+                    applySelectedClass(el);
+                }
+            } else {
+                applyUnselectedClass(el);
+            }
+        }
+        Store.replace(onlineIds);
+        notifySteamSelectionChanged();
+        _restoring = false;
+        updateCounter();
+        appendLog(t('logOnlineOnly', { count: onlineIds.length }) +
+            (excludedSkipped > 0 ? t('logOnlineOnlyEx', { ex: excludedSkipped }) : ''));
+    }
+
+    function applyVisibleFilterSelection(addMode) {
+        const blocks = [...friendBlocks()].filter(el => getSteamId(el) && isCardFilterVisible(el));
+        if (!blocks.length) return appendLog(t('logNoVisibleCards'));
+        cancelRestore();
+        markManual();
+        _restoring = true;
+        ensureManageMode();
+        const selected = Store.load();
+        const exclude = ExcludeStore.load();
+        let changed = 0;
+        let excludedInVisible = 0;
+        for (const el of blocks) {
+            const id = getSteamId(el);
+            if (addMode) {
+                if (exclude.has(id)) excludedInVisible++;
+                if (!selected.has(id)) changed++;
+                selected.add(id);
+                applySelectedClass(el);
+            } else {
+                if (selected.delete(id)) changed++;
+                applyUnselectedClass(el);
+            }
+        }
+        Store.replace(selected);
+        notifySteamSelectionChanged();
+        _restoring = false;
+        updateCounter();
+        if (addMode) {
+            appendLog(t('logAddedVisible', { vis: blocks.length, changed, total: selected.size }) +
+                (excludedInVisible > 0 ? t('logAddedVisibleEx', { ex: excludedInVisible }) : ''));
+        } else {
+            appendLog(t('logRemovedVisible', { vis: blocks.length, changed, total: selected.size }));
+        }
+    }
+
+    function syncVisualFromStore() {
+        if (_posting || !accountMatches() || !isFriendsPage()) return;
+        const savedSet = Store.load();
+        _restoring = true;
+        let visualChange = false;
+        friendBlocks().forEach((el) => {
+            const id = getSteamId(el);
+            if (!id) return;
+            const shouldSelect = savedSet.has(id);
+            const isSelected = el.classList.contains('selected');
+            const cb = el.querySelector('input[type="checkbox"]');
+            const cbChecked = cb ? cb.checked : shouldSelect;
+            if (shouldSelect) {
+                if (applySelectedClass(el) || !cbChecked) visualChange = true;
+            } else if (isSelected || cbChecked) {
+                applyUnselectedClass(el);
+                visualChange = true;
+            }
+        });
+        if (visualChange) notifySteamSelectionChanged();
+        _restoring = false;
+    }
+
+    function resetRoundProgress() {
+        const sent = SentStore.load();
+        const failed = FailedStore.load();
+        const notAllowed = [];
+        const uncertain = [];
+        const clearableFailed = [];
+        for (const [id, reason] of failed) {
+            if (isCommentNotAllowedError(reason)) notAllowed.push([id, reason]);
+            else if (isNetworkUncertainError(reason)) uncertain.push([id, reason]);
+            else clearableFailed.push([id, reason]);
+        }
+        const completedCount = [...sent].filter(id => !isNetworkUncertainError(failed.get(id))).length;
+        if (sent.size === 0 && clearableFailed.length === 0) {
+            if (uncertain.length > 0) {
+                appendLog(t('logResetNothingUncertain', { n: uncertain.length }));
+            } else if (notAllowed.length > 0) {
+                appendLog(t('logResetNothingNa', { n: notAllowed.length }));
+            } else {
+                appendLog(t('logResetNothingEmpty'));
+            }
+            return;
+        }
+        const lines = [
+            t('confirmResetTitle'),
+            t('confirmResetDone', { n: completedCount }),
+            t('confirmResetClearable', { n: clearableFailed.length }),
+            t('confirmResetKeepSel', { sel: Store.size(), ex: ExcludeStore.size() })
+        ];
+        if (uncertain.length > 0) {
+            lines.push(t('confirmResetKeepUncertain', { n: uncertain.length }));
+        }
+        if (notAllowed.length > 0) {
+            lines.push(t('confirmResetKeepNa', { n: notAllowed.length }));
+        }
+        if (!confirm(lines.join('\n'))) return;
+        SentStore.clear();
+        const kept = [...notAllowed, ...uncertain];
+        if (kept.length > 0) FailedStore.save(new Map(kept));
+        else FailedStore.clear();
+        updateCounter();
+        const keptNotes = [];
+        if (uncertain.length > 0) keptNotes.push(t('keptUncertainNote', { n: uncertain.length }));
+        if (notAllowed.length > 0) keptNotes.push(t('keptNaNote', { n: notAllowed.length }));
+        const joiner = currentLang() === 'en' ? ', ' : '、';
+        const noteLead = currentLang() === 'en' ? '; ' : '，';
+        appendLog(t('logResetDone', {
+            sel: Store.size(),
+            notes: keptNotes.length ? noteLead + keptNotes.join(joiner) : ''
+        }));
+    }
+
+    function resolveSchemeName() {
+        const typed = ($('#fp_scheme_name').val() || '').trim();
+        const picked = ($('#fp_scheme_select').val() || '').trim();
+        return typed || picked;
+    }
+
+    function refreshSchemeSelect(selectName) {
+        const $sel = $('#fp_scheme_select');
+        if (!$sel.length) return;
+        const want = selectName || SchemeStore.current() || $sel.val() || '';
+        $sel.empty();
+        $sel.append(`<option value="">${escapeHtml(t('schemeDefaultOpt'))}</option>`);
+        SchemeStore.names().forEach((name) => {
+            const rec = SchemeStore.get(name);
+            const n = rec ? rec.ids.length : 0;
+            const label = n === 0
+                ? t('schemeEmptyOpt', { name: escapeHtml(name) })
+                : t('schemeCountOpt', { name: escapeHtml(name), n });
+            $sel.append(`<option value="${escapeHtml(name)}">${label}</option>`);
+        });
+        if (want && SchemeStore.has(want)) $sel.val(want);
+    }
+
+    function saveAsScheme() {
+        const name = resolveSchemeName();
+        if (!name) return alert(t('alertSchemeNameRequired'));
+        if (name.length > 40) return alert(t('alertSchemeNameTooLong'));
+        const checked = collectVisualIds();
+        const { ids, retained } = checked.length ? mergeVisibleSelection(checked) : { ids: [], retained: 0 };
+        if (ids.length === 0) {
+            if (!confirm(t('confirmSaveEmptyScheme', { name, sel: Store.size() }))) return;
+        } else if (SchemeStore.has(name)) {
+            const old = SchemeStore.get(name);
+            if (!confirm(t('confirmOverwriteScheme', { name, oldN: old.ids.length, newN: ids.length }))) return;
+        }
+        SchemeStore.put(name, ids);
+        if (ids.length > 0) Store.replace(ids);
+        $('#fp_scheme_name').val(name);
+        refreshSchemeSelect(name);
+        updateCounter();
+        appendLog(ids.length === 0
+            ? t('logSavedEmptyScheme', { name: escapeHtml(name) })
+            : t('logSavedScheme', { name: escapeHtml(name), n: ids.length }) +
+              (retained ? t('logSavedSchemeRetained', { n: retained }) : ''));
+    }
+
+    function loadScheme() {
+        const name = ($('#fp_scheme_select').val() || '').trim() || ($('#fp_scheme_name').val() || '').trim();
+        if (!name) return alert(t('alertSelectSchemeLoad'));
+        const rec = SchemeStore.get(name);
+        if (!rec) return alert(t('alertSchemeNotFound', { name }));
+        const empty = rec.ids.length === 0;
+        const msg = empty
+            ? t('confirmLoadEmptyScheme', { name, sel: Store.size() })
+            : t('confirmLoadScheme', { name, n: rec.ids.length, sel: Store.size() });
+        if (Store.size() > 0 && !confirm(msg)) return;
+        cancelRestore();
+        markManual();
+        _restoring = true;
+        clearVisualSelection();
+        Store.replace(rec.ids);
+        SchemeStore.setCurrent(name);
+        $('#fp_scheme_name').val(name);
+        refreshSchemeSelect(name);
+        updateCounter();
+        if (empty) {
+            _restoring = false;
+            appendLog(t('logLoadedEmptyScheme', { name: escapeHtml(name) }));
+            return;
+        }
+        appendLog(t('logLoadedScheme', { name: escapeHtml(name), n: rec.ids.length }));
+        restoreSelection(true);
+    }
+
+    function loadSchemeAsExclude() {
+        const name = ($('#fp_scheme_select').val() || '').trim() || ($('#fp_scheme_name').val() || '').trim();
+        if (!name) return alert(t('alertSelectSchemeExclude'));
+        const rec = SchemeStore.get(name);
+        if (!rec) return alert(t('alertSchemeNotFound', { name }));
+        const n = rec.ids.length;
+        if (!confirm(t('confirmLoadSchemeExclude', { name, n }))) return;
+        ExcludeStore.replace(rec.ids);
+        SchemeStore.setCurrent(name);
+        $('#fp_scheme_name').val(name);
+        refreshSchemeSelect(name);
+        appendLog(t('logLoadedSchemeExclude', { name: escapeHtml(name), n }));
+        applyDefaultAll(true);
+    }
+
+    function saveUncheckedAsExclude() {
+        const blocks = [...friendBlocks()].filter(el => getSteamId(el));
+        if (!blocks.length) return appendLog(t('logListEmptyKeepExclude'));
+        const excluded = ExcludeStore.load();
+        const visible = new Set(blocks.map(getSteamId));
+        const retained = [...excluded].filter(id => !visible.has(id)).length;
+        let unchecked = 0;
+        for (const el of blocks) {
+            const id = getSteamId(el);
+            if (el.classList.contains('selected')) excluded.delete(id);
+            else { excluded.add(id); unchecked++; }
+        }
+        if (!excluded.size && !confirm(t('confirmClearExcludeSave'))) return;
+        ExcludeStore.replace(excluded);
+        appendLog(t('logSavedUncheckedExclude', { unchecked, retained }));
+        updateCounter();
+    }
+
+    function clearExcludeList() {
+        if (ExcludeStore.size() === 0) {
+            appendLog(t('logExcludeAlreadyEmpty'));
+            return;
+        }
+        if (!confirm(t('confirmClearExclude', { n: ExcludeStore.size() }))) return;
+        ExcludeStore.clear();
+        appendLog(t('logClearedExclude'));
+        updateCounter();
+    }
+
+    function deleteScheme() {
+        const name = ($('#fp_scheme_select').val() || '').trim() || ($('#fp_scheme_name').val() || '').trim();
+        if (!name) return alert(t('alertSelectSchemeDel'));
+        if (!SchemeStore.has(name)) return alert(t('alertSchemeNotFound', { name }));
+        if (!confirm(t('confirmDelScheme', { name }))) return;
+        SchemeStore.remove(name);
+        $('#fp_scheme_name').val('');
+        refreshSchemeSelect('');
+        appendLog(t('logDeletedScheme', { name: escapeHtml(name) }));
+    }
+
+    /* ══════════════════════════════════════════
+       3b. 文案模板与 {name} 占位符
+    ══════════════════════════════════════════ */
+    function refreshTemplateSelect(selectName) {
+        const $sel = $('#fp_tpl_select');
+        if (!$sel.length) return;
+        const want = selectName !== undefined ? selectName : ($sel.val() || '');
+        $sel.empty();
+        $sel.append(`<option value="">${escapeHtml(t('tplDefaultOpt'))}</option>`);
+        TemplateStore.names().forEach((name) => {
+            $sel.append(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
+        });
+        if (want && TemplateStore.has(want)) $sel.val(want);
+    }
+
+    function saveTemplate() {
+        const content = $('#fp_textarea').val() || '';
+        if (!content.trim()) return alert(t('alertTplEmpty'));
+        let name = ($('#fp_tpl_name').val() || '').trim() || ($('#fp_tpl_select').val() || '').trim();
+        if (!name) {
+            const prompted = window.prompt(t('promptTplName'));
+            name = (prompted || '').trim();
+        }
+        if (!name) return;
+        if (name.length > 30) return alert(t('alertTplTooLong'));
+        if (TemplateStore.has(name) && !confirm(t('confirmOverwriteTpl', { name }))) return;
+        TemplateStore.put(name, content);
+        $('#fp_tpl_name').val(name);
+        refreshTemplateSelect(name);
+        appendLog(t('logSavedTpl', { name: escapeHtml(name) }));
+    }
+
+    function deleteTemplate() {
+        const name = ($('#fp_tpl_select').val() || '').trim() || ($('#fp_tpl_name').val() || '').trim();
+        if (!name) return alert(t('alertSelectTplDel'));
+        if (!TemplateStore.has(name)) return alert(t('alertTplNotFound', { name }));
+        if (!confirm(t('confirmDelTpl', { name }))) return;
+        TemplateStore.remove(name);
+        $('#fp_tpl_name').val('');
+        refreshTemplateSelect('');
+        appendLog(t('logDeletedTpl', { name: escapeHtml(name) }));
+    }
+
+    function insertAtCursor(textarea, snippet) {
+        if (!textarea) return;
+        const val = textarea.value || '';
+        const hasPos = typeof textarea.selectionStart === 'number' && typeof textarea.selectionEnd === 'number';
+        const start = hasPos ? textarea.selectionStart : val.length;
+        const end = hasPos ? textarea.selectionEnd : val.length;
+        textarea.value = val.slice(0, start) + snippet + val.slice(end);
+        const nextPos = start + snippet.length;
+        try {
+            textarea.focus();
+            if (typeof textarea.setSelectionRange === 'function') {
+                textarea.setSelectionRange(nextPos, nextPos);
+            }
+        } catch { /* ignore */ }
+        saveDraft(textarea.value);
+        updateCharCount();
+    }
+
+    function hasNamePlaceholder(text) {
+        return /\{name(?:\|([^}]{0,30}))?\}/.test(String(text || ''));
+    }
+
+    function renderCommentForFriend(template, steamID) {
+        const s = String(template || '');
+        if (!hasNamePlaceholder(s)) return s;
+        const name = friendNameById(steamID, false);
+        return s.replace(/\{name(?:\|([^}]{0,30}))?\}/g, (_, fallback) => name || (fallback !== undefined ? fallback : ''));
+    }
+
+    function updateCharCount() {
+        const $hint = $('#fp_char_hint');
+        if (!$hint.length) return;
+        const len = ($('#fp_textarea').val() || '').length;
+        if (len > COMMENT_MAX_LEN) {
+            $hint.text(t('charHintOver', { len, max: COMMENT_MAX_LEN })).css('color', '#ff6b6b');
+        } else if (len > 850) {
+            $hint.text(t('charHintWarn', { len, max: COMMENT_MAX_LEN })).css('color', '#f0ad4e');
+        } else {
+            $hint.text(t('charHint', { len, max: COMMENT_MAX_LEN })).css('color', '#8f98a0');
+        }
+    }
+
+    /* ══════════════════════════════════════════
+       4. 监听勾选变化与卡片角标同步
+       - 只在 selected 真的翻转时同步
+       - 在线状态 / 退出管理模式 不会把已保存 ID 删掉
+       - 取消选取只在管理模式下的用户点击时写入
+    ══════════════════════════════════════════ */
+    let _selectionObserver = null;
+    let _listObserver = null;
+    let _observedList = null;
+    let scanSelection = null;
+    let _clickDelegateBound = false;
+
+    function disconnectSelectionObservers() {
+        if (_selectionObserver) _selectionObserver.disconnect();
+        if (_listObserver) _listObserver.disconnect();
+        _selectionObserver = null;
+        _listObserver = null;
+        _observedList = null;
+        scanSelection = null;
+    }
+
+    function selectionRoot() {
+        return document.querySelector('.friends_content') || document.querySelector('#friends_list') ||
+            document.getElementById('manage_friends');
+    }
+
+    function refreshCardBadges(targetCards = null, stores = null) {
+        try {
+            if (!dataAccount) return;
+            const blocks = targetCards ? [...targetCards] : [...friendBlocks()];
+            if (!blocks.length) return;
+            const sent = stores?.sent || SentStore.load();
+            const failed = stores?.failed || FailedStore.load();
+            const excluded = stores?.excluded || ExcludeStore.load();
+            for (const el of blocks) {
+                if (!el || !el.isConnected) continue;
+                const id = getSteamId(el);
+                let state = '';
+                let label = '';
+                if (id) {
+                    if (excluded.has(id)) {
+                        state = 'excluded';
+                        label = t('badgeExcluded');
+                    } else if (failed.has(id)) {
+                        const reason = failed.get(id);
+                        if (isNetworkUncertainError(reason)) {
+                            state = 'uncertain';
+                            label = t('badgeUncertain');
+                        } else if (isCommentNotAllowedError(reason)) {
+                            state = 'denied';
+                            label = t('badgeDenied');
+                        } else {
+                            state = 'failed';
+                            label = t('badgeFailed');
+                        }
+                    } else if (sent.has(id)) {
+                        state = 'sent';
+                        label = t('badgeSent');
+                    }
+                }
+                if (state) {
+                    if (el.getAttribute('data-fp-state') !== state) el.setAttribute('data-fp-state', state);
+                    if (el.getAttribute('data-fp-badge') !== label) el.setAttribute('data-fp-badge', label);
+                } else {
+                    if (el.hasAttribute('data-fp-state')) el.removeAttribute('data-fp-state');
+                    if (el.hasAttribute('data-fp-badge')) el.removeAttribute('data-fp-badge');
+                }
+            }
+        } catch { /* ignore */ }
+    }
+
+    function clearCardBadges() {
+        friendBlocks().forEach((el) => {
+            el.removeAttribute('data-fp-state');
+            el.removeAttribute('data-fp-badge');
+        });
+    }
+
+    function watchSelection() {
+        disconnectSelectionObservers();
+
+        const observed = new WeakMap();
+        _selectionObserver = new MutationObserver(mutations => {
+            if (_restoring || _posting || !accountMatches() || !isFriendsPage()) return;
+            const additions = new Set();
+            for (const { target } of mutations) {
+                const selected = target.classList.contains('selected');
+                if (selected === target._fp_wasSelected) continue;
+                target._fp_wasSelected = selected;
+                const id = getSteamId(target);
+                if (selected && id) additions.add(id);
+                // 取消仅由管理模式中的点击写入；Steam 退出管理或重绘时也会剥离 selected。
+            }
+            if (additions.size) { Store.addMany(additions); updateCounter(); }
+        });
+
+        function attachCards(cards) {
+            if (_posting || _restoring || !accountMatches() || !isFriendsPage()) return;
+            const fresh = [...cards].filter(el => el.isConnected && getSteamId(el) && observed.get(el) !== getSteamId(el));
+            if (!fresh.length) return;
+            const known = KnownStore.load();
+            const selected = Store.load();
+            const excluded = ExcludeStore.load();
+            const knownBefore = known.size;
+            const selectedBefore = selected.size;
+            let visualChange = false;
+            const namePairs = [];
+            for (const el of fresh) {
+                const id = getSteamId(el);
+                const isNew = !known.has(id);
+                known.add(id);
+                observed.set(el, id);
+                const name = extractCardName(el, false);
+                if (name) namePairs.push([id, name]);
+                _selectionObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
+                el._fp_wasSelected = el.classList.contains('selected');
+                if (!_manualSel && (followAll || (isNew && (selectedBefore > 0 || isAutoSelectOnOpenEnabled()))) && !excluded.has(id)) {
+                    selected.add(id);
+                }
+                if (selected.has(id)) {
+                    if (applySelectedClass(el)) visualChange = true;
+                } else if (el._fp_wasSelected || el.querySelector('input[type="checkbox"]')?.checked) {
+                    applyUnselectedClass(el);
+                    visualChange = true;
+                }
+            }
+            if (known.size !== knownBefore) KnownStore.replace(known);
+            if (selected.size !== selectedBefore) Store.replace(selected);
+            NameStore.putMany(namePairs);
+            refreshCardBadges(fresh);
+            if (visualChange) notifySteamSelectionChanged();
+            if (visualChange || selected.size !== selectedBefore) updateCounter();
+        }
+        scanSelection = () => attachCards(friendBlocks());
+        _observedList = selectionRoot();
+        if (_observedList) {
+            _listObserver = new MutationObserver(mutations => {
+                const cards = new Set();
+                for (const record of mutations) {
+                    if (record.type === 'attributes' && record.target.matches('.friend_block_v2')) cards.add(record.target);
+                    for (const node of record.addedNodes) {
+                        if (node.nodeType !== 1) continue;
+                        if (node.matches('.friend_block_v2')) cards.add(node);
+                        node.querySelectorAll('.friend_block_v2').forEach(el => cards.add(el));
+                    }
+                }
+                if (cards.size) attachCards(cards);
+            });
+            _listObserver.observe(_observedList, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-steamid'] });
+        }
+        scanSelection();
+
+        if (!_clickDelegateBound) {
+            _clickDelegateBound = true;
+            document.addEventListener('click', (event) => {
+                if (!_posting || !isFriendsPage() || !event.target.closest?.('.friend_block_v2[data-steamid]')) return;
+                if (isManaging()) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                }
+            }, true);
+            $(document).on('click.fpSel', '.friend_block_v2', function () {
+                if (_posting || _restoring || !accountMatches() || !isFriendsPage() || !isManaging()) return;
+                if (_restoreTimer !== null) cancelRestore();
+                const token = _restoreToken;
+                const el = this;
+                const id = getSteamId(el);
+                if (!id) return;
+                setTimeout(() => {
+                    if (token !== _restoreToken || _posting || !el.isConnected || !accountMatches() || !isFriendsPage() || !isManaging()) return;
+                    const selected = el.classList.contains('selected');
+                    el._fp_wasSelected = selected;
+                    markManual();
+                    if (selected) Store.add(id);
+                    else Store.remove(id);
+                    updateCounter();
+                }, 0);
+            });
+        }
+    }
+
+    /* ══════════════════════════════════════════
+       5. 注入 UI 与样式
+    ══════════════════════════════════════════ */
+    function ensureStyles() {
+        if (document.getElementById('fp_poster_style')) return;
+        const style = document.createElement('style');
+        style.id = 'fp_poster_style';
+        style.textContent = `
+#fp_poster_gui {
+    background: #1b2838;
+    padding: 14px 15px;
+    margin: 10px 0;
+    border: 1px solid #417a9b;
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+#fp_poster_gui .fp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+#fp_poster_gui .fp-row {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+#fp_poster_gui .fp-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+#fp_poster_gui .fp-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    line-height: 1.4;
+    background: #16202d;
+    border: 1px solid #2a475e;
+    color: #c6d4df;
+    cursor: default;
+}
+#fp_poster_gui .fp-badge.is-clickable {
+    cursor: pointer;
+}
+#fp_poster_gui .fp-badge.is-clickable:hover {
+    border-color: #66c0f4;
+    color: #ffffff;
+}
+#fp_poster_gui .fp-badge.is-warn {
+    border-color: #8a6d3b;
+    color: #ffd166;
+}
+#fp_poster_gui .fp-badge.is-good {
+    border-color: #4c6b22;
+    color: #a4d007;
+}
+#fp_poster_gui .fp-input,
+#fp_poster_gui .fp-select {
+    background: #16202d;
+    color: #c6d4df;
+    border: 1px solid #417a9b;
+    border-radius: 3px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+#fp_poster_gui .fp-progress-wrap {
+    margin-top: 8px;
+    padding: 6px 8px;
+    background: #101924;
+    border: 1px solid #2a475e;
+    border-radius: 3px;
+}
+#fp_poster_gui .fp-progress-track {
+    width: 100%;
+    height: 6px;
+    background: #1b2838;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-bottom: 4px;
+}
+#fp_poster_gui .fp-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #5c7e10, #8ed621);
+    transition: width 0.25s ease;
+}
+#fp_poster_gui .fp-drawer {
+    margin-top: 8px;
+    background: #141f2c;
+    border: 1px solid #2a475e;
+    border-radius: 3px;
+    padding: 6px 10px;
+}
+#fp_poster_gui .fp-drawer > summary {
+    cursor: pointer;
+    color: #8bb9e0;
+    font-size: 12px;
+    user-select: none;
+    outline: none;
+}
+#fp_poster_gui .fp-drawer-body {
+    margin-top: 8px;
+}
+#fp_poster_gui .fp-help-list {
+    margin: 4px 0 0 16px;
+    padding: 0;
+    color: #8f98a0;
+    font-size: 11px;
+    line-height: 1.6;
+}
+#fp_poster_gui .fp-disclaimer {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid #22364a;
+    color: #7f8c99;
+    font-size: 11px;
+    line-height: 1.5;
+}
+#fp_poster_gui .fp-check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #c6d4df;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+}
+.friend_block_v2[data-fp-badge] {
+    position: relative;
+}
+.friend_block_v2[data-fp-badge]::after {
+    content: attr(data-fp-badge);
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    font-size: 10px;
+    line-height: 1.25;
+    padding: 1px 6px;
+    border-radius: 9px;
+    pointer-events: none;
+    z-index: 2;
+    font-weight: 600;
+    background: rgba(16, 25, 36, 0.9);
+    border: 1px solid #2a475e;
+    color: #c6d4df;
+}
+.friend_block_v2[data-fp-state="sent"]::after {
+    border-color: #4c6b22;
+    color: #a4d007;
+}
+.friend_block_v2[data-fp-state="excluded"]::after {
+    border-color: #556677;
+    color: #9ba8b4;
+}
+.friend_block_v2[data-fp-state="uncertain"]::after {
+    border-color: #a37b2a;
+    color: #ffd166;
+}
+.friend_block_v2[data-fp-state="denied"]::after {
+    border-color: #5b4d70;
+    color: #c5b4e3;
+}
+.friend_block_v2[data-fp-state="failed"]::after {
+    border-color: #a34545;
+    color: #ff8e8e;
+}
+        `;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    function whenIdle(handler, writesProgress = false) {
+        return function (event) {
+            if (_posting || !accountMatches() || !isFriendsPage()) {
+                event.preventDefault();
+                if (_posting) appendLog(t('errWaitIdle'));
+                else if (isFriendsPage()) onNavigate(t('navReasonAccount'));
+                return;
+            }
+            if (writesProgress) {
+                event.preventDefault();
+                return withProgressLock(() => handler.call(this, event));
+            }
+            return handler.apply(this, arguments);
+        };
+    }
+
+    function injectUI() {
+        ensureStyles();
+        const hadTextarea = $('#fp_textarea').length > 0;
+        const prevMsg = hadTextarea ? $('#fp_textarea').val() : undefined;
+        const prevLog = $('#fp_status').html();
+        const prevLogVisible = $('#fp_status').length > 0 && $('#fp_status').css('display') !== 'none';
+        const prevLogScrollTop = $('#fp_status').length ? $('#fp_status')[0].scrollTop : 0;
+        const prevProgressVisible = $('#fp_progress_wrap').length > 0 && $('#fp_progress_wrap').css('display') !== 'none';
+        const prevSchemeName = $('#fp_scheme_name').val();
+        const prevTplName = $('#fp_tpl_name').val();
+        const prefs = loadPrefs();
+        const advOpen = prefs.advancedOpen !== null && prefs.advancedOpen !== undefined
+            ? !!prefs.advancedOpen
+            : (!!SchemeStore.current() || ExcludeStore.size() > 0 || SchemeStore.names().length > 0);
+        const helpOpen = !!prefs.helpOpen;
+        const activeLang = currentLang();
+        _uiLang = activeLang;
+        const langPref = getLangPref();
+        const helpLis = t('helpItems', { delayMin: DELAY_MIN, delayMax: DELAY_MAX })
+            .map(item => `<li>${escapeHtml(item)}</li>`).join('');
+
+        $('#fp_poster_gui').remove();
+
+        const gui = `
+        <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}">
+            <div class="fp-header">
+                <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.1.0</span>
+                    <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div id="fp_badges" class="fp-badges"></div>
+                    <select id="fp_lang_select" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('langTitle'))}">
+                        <option value="auto">${escapeHtml(t('langAuto'))}</option>
+                        <option value="zh">简体中文</option>
+                        <option value="en">English</option>
+                    </select>
+                </div>
+            </div>
+            <div class="fp-row" style="margin-top:4px; justify-content:space-between;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <select id="fp_tpl_select" class="fp-select" style="max-width:190px;"></select>
+                    <input id="fp_tpl_name" type="text" maxlength="30" class="fp-input" style="width:130px;" placeholder="${escapeHtml(t('tplNamePlaceholder'))}">
+                    <button id="fp_tpl_save" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('tplSaveBtn'))}</span></button>
+                    <button id="fp_tpl_del" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('tplDelBtn'))}</span></button>
+                    <button id="fp_insert_name" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('insertNameTitle'))}"><span>${escapeHtml(t('insertNameBtn'))}</span></button>
+                    <button id="fp_clear_msg" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('clearMsgBtn'))}</span></button>
+                </div>
+                <span id="fp_char_hint" style="color:#8f98a0; font-size:11px;">${escapeHtml(t('charHint', { len: 0, max: COMMENT_MAX_LEN }))}</span>
+            </div>
+            <textarea id="fp_textarea" rows="4" style="
+                margin-top:6px; width:100%; box-sizing:border-box;
+                background:#16202d; color:#c6d4df;
+                border:1px solid #417a9b; border-radius:3px;
+                padding:8px; font-size:13px; resize:vertical;"
+                placeholder="${escapeHtml(t('textareaPlaceholder'))}"></textarea>
+            <div class="fp-row">
+                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('delayLabel'))}</span>
+                <input id="fp_delay" type="number" min="${DELAY_MIN}" max="${DELAY_MAX}" step="1" value="${getDelaySec()}" class="fp-input" style="width:64px;">
+                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('delayUnit'))}</span>
+                <span style="color:#556677; font-size:11px;">${escapeHtml(t('delayQuick'))}</span>
+                ${[2, 4, 6, 8, 12].map((s) =>
+                    `<button type="button" class="fp-delay-preset btn_darkblue_white_innerfade btn_medium" data-sec="${s}"><span>${s}s</span></button>`
+                ).join('')}
+                <label class="fp-check-label" title="${escapeHtml(t('jitterTitle'))}">
+                    <input id="fp_jitter" type="checkbox"${prefs.jitter ? ' checked' : ''}>${escapeHtml(t('jitterLabel'))}
+                </label>
+                <label class="fp-check-label" title="${escapeHtml(t('autoCooldownTitle', { sec: RATE_COOLDOWN_SEC }))}">
+                    <input id="fp_auto_cooldown" type="checkbox"${prefs.autoCooldown ? ' checked' : ''}>${escapeHtml(t('autoCooldownLabel'))}
+                </label>
+                <span id="fp_delay_hint" style="color:#8ed621; font-size:11px;"></span>
+            </div>
+            <div id="fp_progress_wrap" class="fp-progress-wrap" style="display:none;">
+                <div class="fp-progress-track"><div id="fp_progress_bar" class="fp-progress-fill"></div></div>
+                <div id="fp_progress_text" style="color:#9fd8ff; font-size:11px;">${escapeHtml(t('progressInit'))}</div>
+            </div>
+            <div class="fp-row">
+                <button id="fp_submit" class="btn_green_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('submitSend'))}</span>
+                </button>
+                <button id="fp_abort" type="button" class="btn_medium" disabled style="
+                    background:#6b2a2a; color:#f5d0d0; border:1px solid #a34545;
+                    border-radius:2px; padding:0 14px; opacity:0.45; pointer-events:none; cursor:default;">
+                    <span>${escapeHtml(t('abortBtn'))}</span>
+                </button>
+                <button id="fp_reset_round" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('resetRoundTitle'))}">
+                    <span>${escapeHtml(t('resetRoundBtn'))}</span>
+                </button>
+                <button id="fp_view_failed" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('viewFailedBtn'))}</span>
+                </button>
+                <button id="fp_clear_log" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('clearLogBtn'))}</span>
+                </button>
+                <span id="fp_counter" style="color:#8ed621; font-size:12px;"></span>
+            </div>
+            <div class="fp-row">
+                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('quickSelectLabel'))}</span>
+                <button id="fp_select_all" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('selectAllBtn'))}</span>
+                </button>
+                <button id="fp_invert_sel" type="button" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('invertSelBtn'))}</span>
+                </button>
+                <button id="fp_select_online" type="button" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('selectOnlineBtn'))}</span>
+                </button>
+                <button id="fp_select_visible" type="button" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('selectVisibleBtn'))}</span>
+                </button>
+                <button id="fp_unselect_visible" type="button" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('unselectVisibleBtn'))}</span>
+                </button>
+                <button id="fp_clear_sel" class="btn_darkblue_white_innerfade btn_medium">
+                    <span>${escapeHtml(t('clearSelBtn'))}</span>
+                </button>
+            </div>
+            <details id="fp_drawer_advanced" class="fp-drawer"${advOpen ? ' open' : ''}>
+                <summary>${escapeHtml(t('drawerAdvancedSummary'))}</summary>
+                <div class="fp-drawer-body">
+                    <div class="fp-row" style="margin-top:0;">
+                        <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('schemeLabel'))}</span>
+                        <select id="fp_scheme_select" class="fp-select" style="max-width:220px;"></select>
+                        <input id="fp_scheme_name" type="text" maxlength="40" placeholder="${escapeHtml(t('schemeNamePlaceholder'))}" class="fp-input" style="width:150px;">
+                        <button id="fp_scheme_save" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('schemeSaveBtn'))}</span></button>
+                        <button id="fp_scheme_load" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('schemeLoadBtn'))}</span></button>
+                        <button id="fp_scheme_exclude" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('schemeExcludeBtn'))}</span></button>
+                        <button id="fp_scheme_del" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('schemeDelBtn'))}</span></button>
+                    </div>
+                    <div class="fp-row">
+                        <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('excludeMaintLabel'))}</span>
+                        <button id="fp_save_exclude" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('saveExcludeBtn'))}</span></button>
+                        <button id="fp_clear_exclude" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('clearExcludeBtn'))}</span></button>
+                        <button id="fp_save_sel" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('saveSelBtn'))}</span></button>
+                        <a href="#" id="fp_restore_sel" style="color:#66c0f4; font-size:11px; margin:0 4px; text-decoration:underline; cursor:pointer;">${escapeHtml(t('restoreSelLink'))}</a>
+                        <button id="fp_export_failed" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('exportFailedBtn'))}</span></button>
+                        <button id="fp_import_failed" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('importFailedBtn'))}</span></button>
+                        <input id="fp_import_failed_file" type="file" accept="application/json,.json" style="display:none">
+                        <button id="fp_purge_not_allowed" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('purgeNaBtn'))}</span></button>
+                        <label class="fp-check-label" title="${escapeHtml(t('autoSelectOpenTitle'))}">
+                            <input id="fp_auto_select_open" type="checkbox"${prefs.autoSelectOnOpen ? ' checked' : ''}>${escapeHtml(t('autoSelectOpenLabel'))}
+                        </label>
+                    </div>
+                </div>
+            </details>
+            <div id="fp_status" style="
+                margin-top:10px; color:#8ed621; font-size:12px; line-height:1.8;
+                max-height:300px; overflow-y:auto; background:#0d1a26;
+                padding:6px 8px; border-radius:3px; border:1px solid #2a475e;
+                font-family:monospace; display:none; word-break:break-all;
+            "></div>
+            <details id="fp_drawer_help" class="fp-drawer"${helpOpen ? ' open' : ''}>
+                <summary>${escapeHtml(t('drawerHelpSummary'))}</summary>
+                <ul class="fp-help-list">${helpLis}</ul>
+            </details>
+            <div id="fp_disclaimer" class="fp-disclaimer">${escapeHtml(t('disclaimerBanner'))}</div>
+        </div>`;
+
+        const $anchor = $('#manage_friends > .row').last();
+        ($anchor.length ? $anchor : $('#manage_friends')).before(gui);
+
+        $('#fp_lang_select').val(langPref);
+        decorateRemoveButton();
+
+        const initMsg = prevMsg !== undefined ? prevMsg : loadDraft();
+        if (initMsg) $('#fp_textarea').val(initMsg);
+        updateCharCount();
+
+        if (prevLog) {
+            $('#fp_status').html(prevLog);
+            if (prevLogVisible) {
+                $('#fp_status').show();
+                if (prevLogScrollTop) $('#fp_status').scrollTop(prevLogScrollTop);
+            }
+        }
+
+        if (prevSchemeName) $('#fp_scheme_name').val(prevSchemeName);
+        if (prevTplName) $('#fp_tpl_name').val(prevTplName);
+        refreshSchemeSelect(prevSchemeName || SchemeStore.current());
+        refreshTemplateSelect(prevTplName || '');
+
+        $('#fp_lang_select').on('change', function () {
+            if (_posting) {
+                $(this).val(getLangPref());
+                appendLog(t('errWaitIdle'));
+                return;
+            }
+            flushDraft();
+            const val = $(this).val();
+            savePrefs({ lang: val === 'zh' || val === 'en' ? val : 'auto' });
+            injectUI();
+        });
+
+        $('#fp_textarea').on('input', function () {
+            scheduleSaveDraft(this.value);
+            updateCharCount();
+        }).on('blur', () => {
+            flushDraft();
+        }).on('focus', () => {
+            if (!_posting) restoreDocumentTitle();
+        }).on('keydown', function (e) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                if (!_posting) startPosting();
+            }
+        });
+
+        $('#fp_tpl_select').on('change', function () {
+            const name = $(this).val();
+            if (!name) return;
+            const text = TemplateStore.get(name);
+            if (text === null) return;
+            $('#fp_tpl_name').val(name);
+            $('#fp_textarea').val(text);
+            saveDraft(text);
+            updateCharCount();
+        });
+        $('#fp_tpl_save').on('click', whenIdle(saveTemplate));
+        $('#fp_tpl_del').on('click', whenIdle(deleteTemplate));
+        $('#fp_insert_name').on('click', whenIdle(() => {
+            insertAtCursor(document.getElementById('fp_textarea'), t('nameSnippet'));
+        }));
+        $('#fp_clear_msg').on('click', whenIdle(() => {
+            $('#fp_textarea').val('');
+            saveDraft('');
+            updateCharCount();
+        }));
+
+        $('#fp_delay').on('change input', function () {
+            setDelaySec(this.value);
+        });
+        $('#fp_poster_gui').on('click', '.fp-delay-preset', function (e) {
+            e.preventDefault();
+            setDelaySec($(this).attr('data-sec'));
+        });
+        $('#fp_jitter').on('change', function () {
+            savePrefs({ jitter: this.checked });
+            updateDelayHint();
+        });
+        $('#fp_auto_cooldown').on('change', function () {
+            savePrefs({ autoCooldown: this.checked });
+        });
+        $('#fp_auto_select_open').on('change', function () {
+            savePrefs({ autoSelectOnOpen: this.checked });
+            if (this.checked) {
+                _manualSel = false;
+                try { localStorage.removeItem(scoped('fp_keep_empty')); } catch { /* ignore */ }
+            }
+        });
+        $('#fp_drawer_advanced').on('toggle', function () {
+            savePrefs({ advancedOpen: this.open });
+        });
+        $('#fp_drawer_help').on('toggle', function () {
+            savePrefs({ helpOpen: this.open });
+        });
+        updateDelayHint();
+
+        $('#fp_submit').on('click', startPosting);
+        $('#fp_abort').on('click', abortPosting);
+        $('#fp_reset_round').on('click', whenIdle(resetRoundProgress, true));
+        $('#fp_view_failed').on('click', () => readProgress(showFailedList));
+        $('#fp_export_failed').on('click', () => readProgress(exportFailedRecords));
+        $('#fp_import_failed').on('click', whenIdle(pickFailedImportFile));
+        $('#fp_import_failed_file').on('change', whenIdle(onFailedImportFileChange));
+        $('#fp_purge_not_allowed').on('click', whenIdle(() => purgeNotAllowedFailed(), true));
+        $('#fp_select_all').on('click', whenIdle(() => applyDefaultAll(true)));
+        $('#fp_invert_sel').on('click', whenIdle(invertVisibleSelection));
+        $('#fp_select_online').on('click', whenIdle(selectOnlineOnly));
+        $('#fp_select_visible').on('click', whenIdle(() => applyVisibleFilterSelection(true)));
+        $('#fp_unselect_visible').on('click', whenIdle(() => applyVisibleFilterSelection(false)));
+        $('#fp_save_sel').on('click', whenIdle(saveCurrentSelection));
+        $('#fp_scheme_save').on('click', whenIdle(saveAsScheme));
+        $('#fp_scheme_load').on('click', whenIdle(loadScheme));
+        $('#fp_scheme_exclude').on('click', whenIdle(loadSchemeAsExclude));
+        $('#fp_save_exclude').on('click', whenIdle(saveUncheckedAsExclude));
+        $('#fp_clear_exclude').on('click', whenIdle(clearExcludeList));
+        $('#fp_scheme_del').on('click', whenIdle(deleteScheme));
+        $('#fp_scheme_select').on('change', function () {
+            const name = $(this).val();
+            if (name) $('#fp_scheme_name').val(name);
+        });
+        $('#fp_scheme_name').on('keydown', whenIdle(function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                saveAsScheme();
+            }
+        }));
+        $('#fp_clear_sel').on('click', whenIdle(() => {
+            let uncertainN = 0;
+            for (const [, reason] of FailedStore.load()) {
+                if (isNetworkUncertainError(reason)) uncertainN++;
+            }
+            const warnUncertain = uncertainN > 0
+                ? t('confirmClearSelWarn', { n: uncertainN })
+                : '';
+            if (!confirm(t('confirmClearSel', { warn: warnUncertain }))) return;
+            cancelRestore();
+            markManual();
+            Store.clear();
+            SentStore.clear();
+            FailedStore.clear();
+            clearVisualSelection();
+            updateCounter();
+            appendLog(t('logClearedSel'));
+        }, true));
+        $('#fp_clear_log').on('click', () => {
+            _lastJobSummary = null;
+            $('#fp_status').empty().hide();
+            if (!_posting) restoreDocumentTitle();
+        });
+        if (!_posting && _lastJobSummary) {
+            const s = _lastJobSummary;
+            const stats = t('jobStats', {
+                success: s.success,
+                denied: s.denied,
+                rejected: s.rejected,
+                uncertain: s.uncertain,
+                skipped: s.skipped
+            });
+            const label = s.stopReasonKey
+                ? t(s.stopReasonKey)
+                : (s.stopReason || t(s.kind === 'send' ? 'jobDoneSend' : 'jobDoneRetry'));
+            if (prevProgressVisible) {
+                const pct = s.total ? Math.round((s.done / s.total) * 100) : 100;
+                $('#fp_progress_wrap').show();
+                $('#fp_progress_bar').css('width', `${pct}%`);
+                $('#fp_progress_text').text(t('progressDoneText', { label, stats }));
+            }
+            if (_titlePatched) {
+                if (s.stopped) {
+                    setDocumentTitle(t(s.aborted ? 'titleAborted' : 'titlePaused', { orig: _origTitle }));
+                } else {
+                    setDocumentTitle(t('titleDone', { ok: s.success, total: s.total, orig: _origTitle }));
+                }
+            }
+        }
+        $('#fp_restore_sel').on('click', whenIdle(function (e) {
+            e.preventDefault();
+            restoreSelection(true);
+        }));
+        updateCounter();
+    }
+
+    /* ══════════════════════════════════════════
+       5b. 绑定委托事件（只绑一次）
+    ══════════════════════════════════════════ */
+    let _delegatesBound = false;
+
+    function markFailedRowResolved(id, statusText) {
+        if (!id) return;
+        const $rows = $('#fp_status').find('.fp-fail-row, .fp-inline-actions').filter((_, el) => el.getAttribute('data-id') === id);
+        $rows.each(function () {
+            const $row = $(this);
+            $row.css('opacity', '0.55');
+            $row.find('.fp-fail-reason').css('text-decoration', 'line-through');
+            let $tag = $row.find('.fp-row-resolved');
+            if (!$tag.length) {
+                $tag = $('<span class="fp-row-resolved" style="color:#8ed621;margin-left:6px;text-decoration:none;"></span>');
+                $row.append($tag);
+            }
+            $tag.text(statusText);
+        });
+    }
+
+    function bindDelegates() {
+        if (_delegatesBound) return;
+        _delegatesBound = true;
+
+        $(document).on('click', '.fp-badge-failed', function () {
+            readProgress(showFailedList);
+        });
+        $(document).on('click', '.fp-badge-exclude', function () {
+            const drawer = document.getElementById('fp_drawer_advanced');
+            if (drawer) drawer.open = true;
+            savePrefs({ advancedOpen: true });
+        });
+        $(document).on('click', '.fp-badge-pending', function () {
+            if (!_posting) startPosting();
+        });
+
+        /* 单条重试也使用同一队列，并在点击时重新读取失败记录。 */
+        $(document).on('click', '.fp-retry-one, .fp-inline-retry', whenIdle(function (e) {
+            e.preventDefault();
+            preparePosts('single', [$(this).attr('data-id')], true);
+        }));
+
+        /* 跳过单条 / 内联确认已送达 */
+        $(document).on('click', '.fp-skip-one, .fp-inline-confirm-sent', whenIdle(function (e) {
+            e.preventDefault();
+            const isConfirmSent = $(this).hasClass('fp-inline-confirm-sent');
+            const id = $(this).attr('data-id');
+            const failed = FailedStore.load();
+            if (!failed.has(id) || isCommentNotAllowedError(failed.get(id))) return;
+            FailedStore.remove(id);
+            SentStore.add(id);
+            markFailedRowResolved(id, t(isConfirmSent ? 'resolvedConfirmed' : 'resolvedSkipped'));
+            appendLog(t(isConfirmSent ? 'logConfirmedSent' : 'logSkippedOne', { link: idLink(id) }));
+            updateCounter();
+        }, true));
+
+        /* 全部重试 */
+        $(document).on('click', '.fp-retry-all-failed', whenIdle(function (e) {
+            e.preventDefault();
+            const $optIn = $(this).closest('.fp-retry-controls').find('.fp-include-uncertain');
+            const includeUncertain = $optIn.prop('checked') === true;
+            $optIn.prop('checked', false);
+            retryAllFailed(includeUncertain);
+        }));
+
+        /* 全部跳过（不含不允许添加留言） */
+        $(document).on('click', '.fp-skip-all-failed', whenIdle(function (e) {
+            e.preventDefault();
+            const failed = FailedStore.load();
+            const toSkip = [];
+            let notAllowedN = 0;
+            for (const [id, reason] of failed) {
+                if (isCommentNotAllowedError(reason)) notAllowedN++;
+                else toSkip.push(id);
+            }
+            if (toSkip.length === 0) {
+                appendLog(notAllowedN > 0
+                    ? t('logNoSkipOnlyNa', { n: notAllowedN })
+                    : t('logNoSkipEmpty'));
+                return;
+            }
+            const confirmNaNote = notAllowedN > 0 ? t('confirmSkipAllNaNote', { n: notAllowedN }) : '';
+            if (!confirm(t('confirmSkipAll', { n: toSkip.length, naNote: confirmNaNote }))) return;
+            const map = FailedStore.load();
+            SentStore.addMany(toSkip);
+            for (const id of toSkip) {
+                map.delete(id);
+                markFailedRowResolved(id, t('resolvedSkipped'));
+            }
+            FailedStore.save(map);
+            const logNaNote = notAllowedN > 0 ? t('logSkippedAllNaNote', { n: notAllowedN }) : '';
+            appendLog(t('logSkippedAll', { n: toSkip.length, naNote: logNaNote }));
+            updateCounter();
+        }, true));
+
+        $(document).on('click', '.fp-toggle-not-allowed', function (e) {
+            e.preventDefault();
+            const $btn = $(this);
+            const $wrap = $btn.closest('.fp-not-allowed-block').find('.fp-not-allowed-wrap');
+            if (!$wrap.length) return;
+            const opening = $wrap.is(':hidden');
+            $wrap.toggle(opening);
+            $btn.text(t(opening ? 'toggleCollapse' : 'toggleExpand'));
+        });
+
+        $(document).on('click', '.fp-purge-not-allowed', whenIdle(function (e) {
+            e.preventDefault();
+            purgeNotAllowedFailed();
+        }, true));
+
+        $(document).on('click', '.fp-purge-not-allowed-one', whenIdle(function (e) {
+            e.preventDefault();
+            const id = $(this).attr('data-id');
+            if (!id) return;
+            const $item = $(this).closest('.fp-na-item');
+            const $block = $(this).closest('.fp-not-allowed-block');
+            const removed = purgeNotAllowedFailed([id], { confirm: false });
+            if (removed > 0) {
+                $item.remove();
+                if ($block.find('.fp-na-item').length === 0) $block.remove();
+            }
+        }, true));
+
+        $(document).on('click', '.fp-export-failed', function (e) {
+            e.preventDefault();
+            readProgress(exportFailedRecords);
+        });
+
+        $(document).on('click', '.fp-import-failed', whenIdle(function (e) {
+            e.preventDefault();
+            pickFailedImportFile();
+        }));
+    }
+
+    function updateBadges(n, vis, pendingN, ex, failN, notAllowedN) {
+        const $badges = $('#fp_badges');
+        if (!$badges.length) return;
+        const pills = [];
+        pills.push(`<span class="fp-badge">${escapeHtml(t('pillSelected', { n }))}${vis > 0 ? escapeHtml(t('pillSelectedVis', { vis })) : ''}</span>`);
+        pills.push(`<span class="fp-badge ${pendingN > 0 ? 'is-good is-clickable fp-badge-pending' : ''}" title="${pendingN > 0 ? escapeHtml(t('pillPendingTitle')) : ''}">${escapeHtml(t('pillPending', { n: pendingN }))}</span>`);
+        if (ex > 0) pills.push(`<span class="fp-badge is-clickable fp-badge-exclude" title="${escapeHtml(t('pillExcludedTitle'))}">${escapeHtml(t('pillExcluded', { n: ex }))}</span>`);
+        if (failN > 0) pills.push(`<span class="fp-badge is-warn is-clickable fp-badge-failed" title="${escapeHtml(t('pillFailedTitle'))}">${escapeHtml(t('pillFailed', { n: failN }))}</span>`);
+        if (notAllowedN > 0) pills.push(`<span class="fp-badge is-clickable fp-badge-failed" title="${escapeHtml(t('pillNaTitle'))}">${escapeHtml(t('pillNa', { n: notAllowedN }))}</span>`);
+        $badges.html(pills.join(''));
+    }
+
+    function updateCounter() {
+        const n = Store.size();
+        const sent = SentStore.load();
+        const failed = FailedStore.load();
+        const excluded = ExcludeStore.load();
+        let failN = 0;
+        let notAllowedN = 0;
+        for (const [, reason] of failed) {
+            if (isCommentNotAllowedError(reason)) notAllowedN++;
+            else failN++;
+        }
+        let text = n > 0 ? t('counterSaved', { n }) : t('counterEmpty');
+        const vis = document.querySelectorAll('.friend_block_v2.selected').length;
+        if (vis > 0) text += t('counterVis', { n: vis });
+        const scheme = SchemeStore.current();
+        if (scheme) text += t('counterScheme', { name: scheme });
+        if (dataAccount) {
+            const accName = currentAccountName();
+            text += t('counterAccount', { acc: accName ? `${accName} (${dataAccount})` : dataAccount });
+        }
+        const ex = excluded.size;
+        if (ex > 0) text += t('counterEx', { n: ex });
+        if (failN > 0) text += t('counterFail', { n: failN });
+        if (notAllowedN > 0) text += t('counterNa', { n: notAllowedN });
+        $('#fp_counter').text(text);
+        const pendingN = computePostingPlan('send').ids.length;
+        updateBadges(n, vis, pendingN, ex, failN, notAllowedN);
+        updateDelayHint();
+        refreshCardBadges(null, { sent, failed, excluded });
+    }
+
+    /* ══════════════════════════════════════════
+       6. 日志工具
+    ══════════════════════════════════════════ */
+    function idLink(steamID) {
+        const id = escapeHtml(steamID);
+        if (!isSteamId64(steamID)) return `[${id}]`;
+        const name = friendNameById(steamID, false);
+        const label = name
+            ? `<strong style="color:#9fd8ff;font-weight:600;">${escapeHtml(name)}</strong> <span style="opacity:0.75;">[${id}]</span>`
+            : `[${id}]`;
+        return `<a href="https://steamcommunity.com/profiles/${id}" target="_blank"
+            style="color:#66c0f4;text-decoration:none;border-bottom:1px dashed #66c0f4;cursor:pointer;"
+            title="${escapeHtml(t('idLinkTitle', { target: name ? `${name} (${steamID})` : steamID }))}">${label}</a>`;
+    }
+
+    function friendDisplayText(steamID) {
+        if (!isSteamId64(steamID)) return String(steamID || '');
+        const name = friendNameById(steamID, false);
+        return name ? `${name} (${steamID})` : steamID;
+    }
+
+    function appendLog(html) {
+        const $s = $('#fp_status');
+        if (!$s.length) return;
+        const time = new Date().toLocaleTimeString();
+        $s.show().append(`<div>[${time}] ${html}</div>`);
+        $s.scrollTop($s[0].scrollHeight);
+    }
+
+    function isPostSuccess(res) {
+        if (!res) return false;
+        const s = res.success;
+        return s === true || s === 1 || s === '1';
+    }
+
+    function postErrorText(res) {
+        const raw = typeof res === 'string' ? res : res && (res.error || res.errmsg || res.strError);
+        if (!raw) return '';
+        const template = document.createElement('template');
+        template.innerHTML = String(raw);
+        template.content.querySelectorAll('script, style').forEach(el => el.remove());
+        template.content.querySelectorAll('br').forEach(el => el.replaceWith(' '));
+        return (template.content.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    }
+
+    function mentionsSendingAccount(reason) {
+        return /(?:您|你)的\s*(?:Steam\s*)?(?:[帐账][户号]|个人|隐私)|\byour (?:own )?(?:Steam )?(?:account|profile|privacy|settings?)\b/i.test(reason);
+    }
+
+    function isCommentNotAllowedError(reason, requireProfile = false) {
+        const s = String(reason || '');
+        if (/^(?:网络异常|回执待核实)[（(:：]|^留言过于频繁（HTTP 429）|^(?:Network error|Pending verification)\s*\(|^Rate limited \(HTTP 429\)/i.test(s)) return false;
+        const refusal = /不允许.{0,6}添加留言|[帐账]户的设置不允许|个人设置不可留言/.test(s)
+            || /not allowed to (?:post|add) comments?/i.test(s)
+            || /settings?(?: on this (?:profile|account))? (?:do not|don't) allow you to (?:post|add) comments?/i.test(s)
+            || /(?:this (?:user|profile|account)|profile owner)(?:['’]s (?:(?:profile|privacy) )?settings?)? (?:do not|does not|don't|doesn't) allow comments?/i.test(s);
+        if (!requireProfile || !refusal) return refusal;
+        if (mentionsSendingAccount(s)) return false;
+        return /(?:此|该|这[个位]?)(?:[帐账][户号]的?设置|用户|玩家|个人资料)|对方|个人设置不可留言/.test(s)
+            || /\b(?:on|to) this (?:user|profile|account)\b|\btheir (?:profile|settings?)\b/i.test(s)
+            || /\b(?:this (?:user|profile|account)|profile owner)(?:['’]s (?:(?:profile|privacy) )?settings?| (?:does not|doesn't) allow comments?)\b/i.test(s);
+    }
+
+    function isNetworkUncertainError(reason) {
+        const s = String(reason || '');
+        return /网络异常|可能已发送|回执待核实/.test(s)
+            || /Pending verification|may already be sent/i.test(s);
+    }
+
+    function isRateLimitedError(reason) {
+        const s = String(reason || '');
+        return /过于频繁/.test(s)
+            || /^Rate limited \(HTTP 429\)/i.test(s)
+            || /posting (?:comments? )?too frequently/i.test(s)
+            || /cannot post again/i.test(s);
+    }
+
+    function computePostingPlan(kind, candidates = null, includeUncertain = false) {
+        const selected = kind === 'send' ? Store.load() : null;
+        const failed = FailedStore.load();
+        const sent = SentStore.load();
+        const excluded = ExcludeStore.load();
+        const ids = [];
+        const uncertainIds = new Set();
+        const skipped = { excluded: 0, completed: 0, notAllowed: 0, uncertain: 0, other: 0, unavailable: 0 };
+        for (const id of candidates || (kind === 'send' ? selected : failed.keys())) {
+            const reason = failed.get(id);
+            if (!isSteamId64(id) || (kind === 'send' ? !selected.has(id) : !failed.has(id))) {
+                skipped.unavailable++;
+            } else if (excluded.has(id)) {
+                skipped.excluded++;
+            } else if (isCommentNotAllowedError(reason)) {
+                skipped.notAllowed++;
+            } else if (isNetworkUncertainError(reason)) {
+                // 2.8.8 的网络异常可能同时存在于 SentStore 和 FailedStore。
+                uncertainIds.add(id);
+                if (kind !== 'send' && includeUncertain) ids.push(id);
+                else skipped.uncertain++;
+            } else if (sent.has(id)) {
+                skipped.completed++;
+            } else if (failed.has(id) && kind !== 'single' && !isRateLimitedError(reason)) {
+                skipped.other++;
+            } else {
+                ids.push(id);
+            }
+        }
+        return { ids, uncertainIds, skipped };
+    }
+
+    function skipSummary(skipped) {
+        const labels = (I18N[currentLang()] || I18N.zh).skipLabels;
+        return Object.entries(skipped).filter(([, count]) => count)
+            .map(([key, count]) => t('skipItem', { label: labels[key], count })).join(t('skipJoiner'));
+    }
+
+    function renderJobProgress(job) {
+        const $wrap = $('#fp_progress_wrap');
+        if (!$wrap.length || !job) return;
+        const total = job.ids.length || 1;
+        const pct = Math.min(100, Math.round((job.index / total) * 100));
+        $wrap.show();
+        $('#fp_progress_bar').css('width', `${pct}%`);
+        const remainItems = Math.max(0, job.ids.length - job.index);
+        const etaSec = (job.waitRemainSec || 0) + Math.max(0, remainItems - (job.waitMode === 'cooldown' ? 1 : 0)) * getDelaySec();
+        let status = t('progressStatus', { done: job.index, total, pct });
+        if (job.inFlight) {
+            status += t('progressInFlight');
+        } else if (job.waitMode === 'cooldown' && job.waitRemainSec > 0) {
+            status += t('progressCooldown', { sec: job.waitRemainSec });
+        } else if (job.waitMode === 'interval' && job.waitRemainSec > 0) {
+            status += t('progressInterval', { sec: job.waitRemainSec });
+        }
+        if (remainItems > 0) status += t('progressEta', { dur: formatDuration(etaSec) });
+        $('#fp_progress_text').text(status);
+        $('#fp_submit').find('span').text(`${t(job.kind === 'send' ? 'submitSending' : 'submitRetrying')} (${job.index}/${total})…`);
+        setDocumentTitle(t('titlePosting', { done: job.index, total, orig: _origTitle }));
+    }
+
+    function setPostingUI(on, kind, job = null) {
+        $('#fp_submit').prop('disabled', on).find('span').text(on
+            ? `${t(kind === 'send' ? 'submitSending' : 'submitRetrying')}${job ? ` (${job.index}/${job.ids.length})` : ''}…`
+            : t('submitSend'));
+        $('#fp_abort').prop('disabled', !on).css({
+            opacity: on ? '1' : '0.45', pointerEvents: on ? 'auto' : 'none', cursor: on ? 'pointer' : 'default'
+        });
+        $('#fp_poster_gui').find(
+            '#fp_lang_select, #fp_reset_round, #fp_select_all, #fp_invert_sel, #fp_select_online, #fp_select_visible, #fp_unselect_visible, ' +
+            '#fp_save_sel, #fp_clear_sel, #fp_import_failed, #fp_purge_not_allowed, ' +
+            '#fp_scheme_select, #fp_scheme_name, #fp_scheme_save, #fp_scheme_load, #fp_scheme_exclude, #fp_scheme_del, ' +
+            '#fp_save_exclude, #fp_clear_exclude, ' +
+            '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_clear_msg, ' +
+            '#fp_jitter, #fp_auto_cooldown, #fp_auto_select_open'
+        ).prop('disabled', on);
+        if (on && job) renderJobProgress(job);
+    }
+
+    function currentAccountName() {
+        const el = document.querySelector('#account_pulldown');
+        return ((el && el.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    }
+
+    function currentAccount() {
+        const avatar = document.querySelector('#global_actions a.user_avatar[href]');
+        for (const raw of [window.g_AccountID, avatar?.getAttribute('data-miniprofile')]) {
+            const viewer = String(raw || '');
+            if (/^[1-9]\d{0,9}$/.test(viewer) && Number(viewer) <= 4294967295) {
+                return String(76561197960265728n + BigInt(viewer));
+            }
+        }
+        const path = avatar?.pathname.replace(/\/$/, '') || '';
+        return /^\/profiles\/(\d{17})$/.exec(path)?.[1] || (isSteamId64(window.g_steamID) ? window.g_steamID : '');
+    }
+
+    // 原生 Web Lock 随页面释放；IndexedDB 后备利用升级连接的排他性，同样不靠租约猜测旧页是否还在发送。
+    function browserLock(name, work) {
+        if (navigator.locks?.request) {
+            return navigator.locks.request(name, { ifAvailable: true }, lock => work(!!lock));
+        }
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) throw new Error(t('errLockNoSupport'));
+            let decided = false;
+            function settle(callback) {
+                if (decided) return;
+                decided = true;
+                clearTimeout(timer);
+                try { resolve(callback()); } catch (err) { reject(err); }
+            }
+            const busy = () => settle(() => work(false));
+            const failed = () => settle(() => { throw new Error(t('errLockCantOpen')); });
+            const timer = setTimeout(busy, 2000);
+            const probe = indexedDB.open(name);
+            probe.onerror = failed;
+            probe.onsuccess = () => {
+                const version = probe.result.version;
+                probe.result.close();
+                if (decided) return;
+                const upgrade = indexedDB.open(name, version + 1);
+                let upgraded = false;
+                upgrade.onblocked = busy;
+                upgrade.onerror = () => upgrade.error?.name === 'VersionError' ? busy() : failed();
+                upgrade.onupgradeneeded = () => {
+                    if (decided) upgrade.transaction.abort();
+                    else upgraded = true;
+                };
+                upgrade.onsuccess = () => {
+                    const db = upgrade.result;
+                    if (!upgraded || decided) {
+                        db.close();
+                        busy();
+                        return;
+                    }
+                    // 其它升级需等此连接关闭；回调返回的 Promise 包含整个发送批次。
+                    settle(async () => {
+                        try { return await work(true); } finally { db.close(); }
+                    });
+                };
+            };
+        });
+    }
+
+    function recoverPending(account) {
+        const key = 'fp_inflight:' + account;
+        const id = localStorage.getItem(key);
+        if (id === null) return false;
+        if (!isSteamId64(id)) throw new Error(t('errInflightInvalid'));
+        const prior = FailedStore.load().get(id);
+        if (!SentStore.load().has(id) || isNetworkUncertainError(prior)) {
+            FailedStore.add(id, t('recoverUncertainReason'));
+        }
+        localStorage.removeItem(key);
+        return true;
+    }
+
+    function withProgressLock(action, { quiet = false, readWhileBusy = false } = {}) {
+        const account = dataAccount;
+        if (!accountMatches() || !isFriendsPage()) {
+            if (isFriendsPage()) onNavigate(t('navReasonAccount'));
+            if (!quiet) alert(t('alertReconfirmAccount'));
+            return;
+        }
+        return browserLock('fp:posting:' + account, held => {
+            if (dataAccount !== account || !accountMatches() || !isFriendsPage()) return;
+            if (!held) {
+                if (readWhileBusy) return action();
+                if (!quiet) alert(t('alertOtherTabBusy'));
+                return;
+            }
+            if (recoverPending(account)) updateCounter();
+            return action();
+        }).catch(() => {
+            if (!quiet) alert(t('alertLockStorageFailed'));
+        });
+    }
+
+    function readProgress(action) {
+        if (!accountMatches() || !isFriendsPage()) return;
+        if (_posting || !localStorage.getItem('fp_inflight:' + dataAccount)) return action();
+        return withProgressLock(action, { readWhileBusy: true });
+    }
+
+    function accountNotice(host, message) {
+        let note = document.getElementById('fp_account_notice');
+        if (!note) {
+            note = document.createElement('p');
+            note.id = 'fp_account_notice';
+            host.before(note);
+        }
+        if (note.textContent !== message) note.textContent = message;
+    }
+
+    function prepareAccount(host) {
+        const account = currentAccount();
+        if (account && account === dataAccount) return true;
+        if (dataAccount) {
+            flushDraft();
+            cancelRestore();
+            disconnectSelectionObservers();
+            $('#fp_poster_gui').remove();
+            clearVisualSelection();
+            clearCardBadges();
+            NameStore.resetMem();
+            _lastJobSummary = null;
+            restoreDocumentTitle();
+            _activeContainer = null;
+            dataAccount = '';
+        }
+        if (!account) {
+            accountNotice(host, t('noticeWaitingAccount'));
+            return false;
+        }
+        if (bindingAccount === account || accountError === account) return false;
+        function activate(owner) {
+            accountSuffix = owner === account ? '' : ':' + account;
+            NameStore.resetMem();
+            try {
+                _manualSel = sessionStorage.getItem(scoped(MANUAL_KEY)) === '1' ||
+                    (localStorage.getItem(scoped('fp_keep_empty')) === '1' && !Store.size());
+                followAll = !_manualSel && sessionStorage.getItem(scoped('fp_follow_all')) === '1';
+            } catch { _manualSel = false; followAll = false; }
+            dataAccount = account;
+            accountError = '';
+            $('#fp_account_notice').remove();
+            if (localStorage.getItem('fp_inflight:' + account) !== null) {
+                withProgressLock(updateCounter, { quiet: true });
+            }
+        }
+        const separateKey = 'fp_separate:' + account;
+        function unavailable() {
+            accountError = account;
+            dataAccount = '';
+            accountNotice(host, t('noticeStorageBlocked'));
+        }
+        try {
+            const owner = localStorage.getItem(legacyOwnerKey);
+            if (owner || localStorage.getItem(separateKey)) {
+                activate(owner);
+                return true;
+            }
+        } catch { unavailable(); return false; }
+        bindingAccount = account;
+        accountNotice(host, t('noticeOpeningAccount'));
+        browserLock('fp:legacy-ownership', held => {
+            if (account !== currentAccount() || !isFriendsPage()) return;
+            if (!held) return;
+            let claimed = localStorage.getItem(legacyOwnerKey);
+            if (!claimed && !localStorage.getItem(separateKey)) {
+                const hasLegacy = [STORE_KEY, SENT_KEY, FAILED_KEY, EXCLUDE_KEY, KNOWN_KEY, SCHEMES_KEY, SCHEME_CURRENT_KEY]
+                    .some(key => ![null, '', '[]', '{}'].includes(localStorage.getItem(key)));
+                if (!hasLegacy || confirm(t('confirmLegacyClaim', { account }))) {
+                    if (account !== currentAccount() || !isFriendsPage()) return;
+                    localStorage.setItem(legacyOwnerKey, account);
+                    claimed = account;
+                } else {
+                    if (account !== currentAccount() || !isFriendsPage()) return;
+                    localStorage.setItem(separateKey, '1');
+                }
+            }
+            activate(claimed);
+        }).then(() => {
+            if (bindingAccount !== account) return;
+            bindingAccount = '';
+            if (dataAccount === account) initScript();
+            else setTimeout(initScript, 500);
+        }).catch(() => {
+            if (bindingAccount !== account) return;
+            bindingAccount = '';
+            unavailable();
+        });
+        return false;
+    }
+
+    function clearJobTimers(job) {
+        clearTimeout(job.timer);
+        clearTimeout(job.tickTimer);
+        job.timer = null;
+        job.tickTimer = null;
+        job.waitMode = '';
+        job.waitRemainSec = 0;
+    }
+
+    function startWaitCountdown(job, delayMs, mode) {
+        clearTimeout(job.tickTimer);
+        job.tickTimer = null;
+        job.waitMode = mode;
+        job.waitRemainSec = Math.max(1, Math.ceil(delayMs / 1000));
+        renderJobProgress(job);
+        function step() {
+            if (_job !== job || job.stopReason || job.waitRemainSec <= 1) {
+                job.tickTimer = null;
+                return;
+            }
+            job.waitRemainSec--;
+            renderJobProgress(job);
+            if (job.waitRemainSec > 1) {
+                job.tickTimer = setTimeout(step, 1000);
+            } else {
+                job.tickTimer = null;
+            }
+        }
+        if (job.waitRemainSec > 1) {
+            job.tickTimer = setTimeout(step, 1000);
+        }
+    }
+
+    function setJobStop(job, key, aborted = false) {
+        if (!job) return;
+        if (aborted) job.aborted = true;
+        if (!job.stopReason) {
+            job.stopReasonKey = key;
+            job.stopReason = t(key);
+        }
+    }
+
+    function finishJob(job) {
+        if (_job !== job) return;
+        clearJobTimers(job);
+        _job = null;
+        _posting = false;
+        job.release();
+        setPostingUI(false);
+        const remain = job.ids.length - job.index;
+        const stats = t('jobStats', {
+            success: job.success,
+            denied: job.denied,
+            rejected: job.rejected,
+            uncertain: job.uncertain,
+            skipped: job.skipped
+        });
+        const label = job.stopReasonKey
+            ? t(job.stopReasonKey)
+            : (job.stopReason || t(job.kind === 'send' ? 'jobDoneSend' : 'jobDoneRetry'));
+        _lastJobSummary = {
+            kind: job.kind,
+            done: job.index,
+            total: job.ids.length,
+            success: job.success,
+            denied: job.denied,
+            rejected: job.rejected,
+            uncertain: job.uncertain,
+            skipped: job.skipped,
+            aborted: !!job.aborted,
+            stopped: !!(job.stopReason || job.stopReasonKey),
+            stopReasonKey: job.stopReasonKey || '',
+            stopReason: job.stopReason || ''
+        };
+        appendLog(t('logJobSummary', { label, stats, remain }));
+        const $wrap = $('#fp_progress_wrap');
+        if ($wrap.length) {
+            const pct = job.ids.length ? Math.round((job.index / job.ids.length) * 100) : 100;
+            $('#fp_progress_bar').css('width', `${pct}%`);
+            $('#fp_progress_text').text(t('progressDoneText', { label, stats }));
+        }
+        if (job.stopReason || job.stopReasonKey) {
+            setDocumentTitle(t(job.aborted ? 'titleAborted' : 'titlePaused', { orig: _origTitle }));
+        } else {
+            setDocumentTitle(t('titleDone', { ok: job.success, total: job.ids.length, orig: _origTitle }));
+        }
+        try {
+            if (job.kind === 'send') {
+                const failed = FailedStore.load();
+                const completed = [...SentStore.load()].filter(id => !isNetworkUncertainError(failed.get(id))).length;
+                appendLog(t('logTotalCompleted', { count: completed }));
+            }
+            updateCounter();
+        } catch {
+            _postingLockLang = '';
+            appendLog(t('logReadProgressErr'));
+            return;
+        }
+        const needPostJobLangSync = !!(_postingLockLang && _postingLockLang !== resolveLang());
+        _postingLockLang = '';
+        if (!accountMatches() || !isFriendsPage() || document.getElementById('manage_friends') !== _activeContainer ||
+            selectionRoot() !== _observedList || !$('#fp_poster_gui').length) {
+            onNavigate(t('navReasonJobEnd'));
+        } else {
+            if (needPostJobLangSync && !job.unloading) {
+                flushDraft();
+                injectUI();
+            }
+            scanSelection?.();
+        }
+    }
+
+    function abortPosting() {
+        const job = _job;
+        if (!job || job.stopReason) return;
+        setJobStop(job, 'stopAborted', true);
+        clearJobTimers(job);
+        if (job.inFlight) appendLog(t('logAbortWaiting'));
+        else finishJob(job);
+    }
+
+    function classifyPost(res, xhr, textStatus) {
+        if (!xhr && isPostSuccess(res)) return { state: 'success' };
+        const status = xhr ? Number(xhr.status) || 0 : 200;
+        const rawResponse = typeof xhr?.responseText === 'string' ? xhr.responseText.trim() : '';
+        const htmlResponse = /<(?:!doctype|html|head|body)\b/i.test(rawResponse);
+        let body = xhr ? xhr.responseJSON : res;
+        if (!body && rawResponse) {
+            if (rawResponse.startsWith('{')) {
+                try { body = JSON.parse(rawResponse); } catch { /* 使用 HTTP 状态 */ }
+            } else if (rawResponse.length < 2000 && !htmlResponse) {
+                body = rawResponse;
+            }
+        }
+        const detail = postErrorText(body);
+        const fallbackUnknown = t('unknownError');
+        const reason = detail || (xhr && String(xhr.statusText || textStatus || '')) || fallbackUnknown;
+        if (status === 429) return { state: 'rate', reason: t('rate429Reason', { reason }) };
+        if (status === 401) return { state: 'auth', reason: `HTTP 401 ${reason}` };
+        const loginPage = xhr && (/^https?:\/\/steamcommunity\.com\/login(?:[/?#]|$)/i.test(xhr.responseURL || '') ||
+            /<form\b[^>]*(?:\bid=["']login_?form["']|\baction=["']\/login(?:[/?"']))/i.test(xhr.responseText || ''));
+        const loginError = /请先登录|尚未登录|登录(?:状态)?已过期|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i.test(detail);
+        if (status === 403) {
+            const statusDetail = `HTTP 403 ${reason}`;
+            if (loginPage || loginError || (mentionsSendingAccount(detail) && isCommentNotAllowedError(detail))) {
+                return { state: 'auth', reason: statusDetail };
+            }
+            if (isCommentNotAllowedError(detail, true)) return { state: 'denied', reason: statusDetail };
+            let format = '';
+            if (body && typeof body === 'object') format = 'JSON';
+            else if (htmlResponse) format = 'HTML';
+            else if (rawResponse) format = t('formatText');
+            const replyNote = format ? t('replyNoteFormat', { format }) : t('replyNoteEmpty');
+            return {
+                state: 'uncertain',
+                reason: t('uncertain403Reason', { note: replyNote }),
+                stopReasonKey: 'uncertain403Stop',
+                stopReason: t('uncertain403Stop')
+            };
+        }
+        if (status > 0 && status < 500 && (loginPage || loginError)) return { state: 'auth', reason };
+        if (status === 0 || status >= 500 || textStatus === 'timeout' ||
+            (xhr && status >= 200 && status < 300) || (!xhr && (!res || res.success == null) && reason === fallbackUnknown)) {
+            return {
+                state: 'uncertain',
+                reason: t('uncertainNetReason', {
+                    status,
+                    hint: textStatus || t('uncertainFallbackHint'),
+                    reason
+                })
+            };
+        }
+        if (isRateLimitedError(reason)) return { state: 'rate', reason };
+        if (isCommentNotAllowedError(reason)) {
+            return { state: isCommentNotAllowedError(reason, true) ? 'denied' : 'auth', reason };
+        }
+        return { state: 'rejected', reason };
+    }
+
+    function handlePostResult(job, id, result) {
+        const prefix = `${job.index}/${job.ids.length} | ${idLink(id)}`;
+        job.consecutiveUncertain = result.state === 'uncertain' ? job.consecutiveUncertain + 1 : 0;
+        if (result.state !== 'rejected') job.consecutiveRejected = 0;
+        if (result.state === 'success') {
+            job.consecutiveRate = 0;
+            job.consecutiveRejected = 0;
+            SentStore.add(id);
+            FailedStore.remove(id);
+            job.success++;
+            markFailedRowResolved(id, t('resolvedSuccess'));
+            appendLog(t('logPostSuccess', { prefix }));
+            return;
+        }
+        const reason = escapeHtml(result.reason);
+        if (result.state === 'auth') {
+            job.rejected++;
+            setJobStop(job, 'stopAuth');
+            appendLog(t('logPostAuth', { prefix, reason }));
+            return;
+        }
+        if (result.state === 'uncertain') {
+            FailedStore.add(id, result.reason);
+            job.uncertain++;
+            if (result.stopReasonKey || result.stopReason) {
+                if (!job.stopReason) {
+                    job.stopReasonKey = result.stopReasonKey || '';
+                    job.stopReason = result.stopReason || (result.stopReasonKey ? t(result.stopReasonKey) : '');
+                }
+            }
+            if (job.consecutiveUncertain >= 2) setJobStop(job, 'stopConsecutiveUncertain');
+            const safeId = escapeHtml(id);
+            const actions = isSteamId64(id)
+                ? `<span class="fp-inline-actions" data-id="${safeId}" style="margin-left:6px;">` +
+                  `<a href="https://steamcommunity.com/profiles/${safeId}/#commentthread" target="_blank" style="color:#66c0f4;margin-right:6px;">${escapeHtml(t('inlineOpenComments'))}</a>` +
+                  `<a href="#" class="fp-inline-confirm-sent" data-id="${safeId}" style="color:#8ed621;margin-right:6px;">${escapeHtml(t('inlineConfirmSent'))}</a>` +
+                  `<a href="#" class="fp-inline-retry" data-id="${safeId}" style="color:#ffa;">${escapeHtml(t('inlineRetryOne'))}</a>` +
+                  `</span>`
+                : '';
+            appendLog(t('logPostUncertain', { prefix, reason, actions }));
+            return;
+        }
+        // 补发被拒只能确认本次未成功，先前的未知回执仍需本人核实。
+        const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
+        FailedStore.add(id, result.reason + priorWarning);
+        if (result.state === 'denied') {
+            job.consecutiveRate = 0;
+            job.consecutiveRejected = 0;
+            job.denied++;
+            appendLog(t('logPostDenied', { prefix, reason, prior: escapeHtml(priorWarning) }));
+        } else {
+            job.rejected++;
+            if (result.state === 'rate') {
+                setJobStop(job, job.consecutiveRate >= 2 ? 'stopRateRetry' : 'stopRateFirst');
+            } else {
+                job.consecutiveRejected++;
+                if (job.consecutiveRejected >= 2) {
+                    setJobStop(job, 'stopConsecutiveRejected');
+                }
+            }
+            appendLog(`${prefix} ❌ ${reason}${escapeHtml(priorWarning)}`);
+        }
+    }
+
+    function queuePosts(kind, plan, message) {
+        if (_posting || !plan.ids.length) return;
+        cancelRestore();
+        let release;
+        const finished = new Promise(resolve => { release = resolve; });
+        const job = {
+            kind, ids: plan.ids, uncertainIds: plan.uncertainIds, index: 0,
+            account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
+            inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
+            aborted: false, unloading: false, stopReasonKey: '', stopReason: '', success: 0, denied: 0, rejected: 0, uncertain: 0, skipped: 0
+        };
+        _lastJobSummary = null;
+        _postingLockLang = _uiLang || resolveLang();
+        _job = job;
+        _posting = true;
+        setPostingUI(true, kind, job);
+
+        function dispatchNext() {
+            if (_job !== job) return;
+            clearJobTimers(job);
+            try { sendNext(); } catch {
+                if (_job !== job) return;
+                setJobStop(job, 'stopQueueStorageRead');
+                finishJob(job);
+            }
+        }
+
+        function sendNext() {
+            while (!job.stopReason && job.index < job.ids.length) {
+                const id = job.ids[job.index];
+                const account = currentAccount();
+                const sid = window.g_sessionID;
+                if (!sid || account !== job.account) {
+                    setJobStop(job, 'stopAccountChanged');
+                    break;
+                }
+                const eligible = computePostingPlan(kind, [id], job.uncertainIds.has(id));
+                job.index++;
+                if (!eligible.ids.length) {
+                    job.skipped++;
+                    appendLog(`${idLink(id)} ⏭️ ${skipSummary(eligible.skipped)}`);
+                    renderJobProgress(job);
+                    continue;
+                }
+                const pendingKey = 'fp_inflight:' + job.account;
+                try {
+                    localStorage.setItem(pendingKey, id);
+                } catch {
+                    job.index--;
+                    setJobStop(job, 'stopInflightWrite');
+                    break;
+                }
+                job.inFlight = true;
+                renderJobProgress(job);
+                let response, failedXhr, failureType;
+                const renderedComment = renderCommentForFriend(message, id);
+                try {
+                    $.ajax({
+                        url: `https://steamcommunity.com/comment/Profile/post/${id}/-1/`,
+                        type: 'POST', dataType: 'json', timeout: 25000,
+                        data: { comment: renderedComment, count: 6, sessionid: sid }
+                    }).done((data) => {
+                        response = data;
+                    }).fail((xhr, textStatus) => {
+                        failedXhr = xhr;
+                        failureType = textStatus;
+                    }).always(() => {
+                        if (_job !== job) return;
+                        job.inFlight = false;
+                        let cooldownWaitMs = 0;
+                        try {
+                            const classified = classifyPost(response, failedXhr, failureType);
+                            if (classified.state === 'rate' && isAutoCooldownEnabled() && !job.stopReason && job.consecutiveRate === 0) {
+                                job.consecutiveRate = 1;
+                                job.consecutiveUncertain = 0;
+                                const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
+                                FailedStore.add(id, classified.reason + priorWarning);
+                                job.index--;
+                                localStorage.removeItem(pendingKey);
+                                updateCounter();
+                                cooldownWaitMs = RATE_COOLDOWN_SEC * 1000;
+                                appendLog(t('logCooldownWait', {
+                                    idx: job.index + 1,
+                                    total: job.ids.length,
+                                    link: idLink(id),
+                                    sec: RATE_COOLDOWN_SEC
+                                }));
+                            } else {
+                                if (classified.state === 'rate') job.consecutiveRate++;
+                                handlePostResult(job, id, classified);
+                                localStorage.removeItem(pendingKey);
+                                updateCounter();
+                            }
+                        } catch {
+                            setJobStop(job, 'stopReceiptSave');
+                        }
+                        if (job.stopReason || job.index === job.ids.length) {
+                            finishJob(job);
+                        } else if (cooldownWaitMs > 0) {
+                            job.timer = setTimeout(dispatchNext, cooldownWaitMs);
+                            startWaitCountdown(job, cooldownWaitMs, 'cooldown');
+                        } else {
+                            const delayMs = computeNextDelayMs();
+                            job.timer = setTimeout(dispatchNext, delayMs);
+                            startWaitCountdown(job, delayMs, 'interval');
+                        }
+                    });
+                } catch {
+                    job.inFlight = false;
+                    setJobStop(job, 'stopCatchUncertain');
+                    try {
+                        handlePostResult(job, id, { state: 'uncertain', reason: t('uncertainCatchReason') });
+                        localStorage.removeItem(pendingKey);
+                    } finally { finishJob(job); }
+                }
+                return;
+            }
+            finishJob(job);
+        }
+        dispatchNext();
+        return finished;
+    }
+
+    /* ══════════════════════════════════════════
+       7. 失败记录导出 / 导入
+    ══════════════════════════════════════════ */
+    function friendNameById(id, includeRemark = false) {
+        if (!isSteamId64(id)) return '';
+        const el = document.querySelector(`.friend_block_v2[data-steamid="${id}"]`);
+        if (el) {
+            const name = extractCardName(el, includeRemark);
+            if (name) {
+                if (!includeRemark) NameStore.rememberMem(id, name);
+                return name;
+            }
+        }
+        return NameStore.get(id);
+    }
+
+    function stampForFile() {
+        const d = new Date();
+        const p = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    }
+
+    function downloadTextFile(filename, text) {
+        const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    function exportFailedRecords() {
+        const failed = FailedStore.load();
+        if (failed.size === 0) {
+            appendLog(t('logNoExport'));
+            return;
+        }
+        const entries = [];
+        for (const [id, reason] of failed) {
+            const rec = { id: String(id), reason: String(reason || '') };
+            const name = friendNameById(id, false);
+            if (name) rec.name = name;
+            entries.push(rec);
+        }
+        const payload = {
+            kind: FAILED_EXPORT_KIND,
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            count: entries.length,
+            entries
+        };
+        const filename = `steam-friends-failed-${stampForFile()}.json`;
+        downloadTextFile(filename, JSON.stringify(payload, null, 2));
+        appendLog(t('logExported', { count: entries.length, filename: escapeHtml(filename) }));
+    }
+
+    function isSteamId64(id) {
+        return typeof id === 'string' && /^\d{17}$/.test(id);
+    }
+
+    function parseFailedImport(text) {
+        let data;
+        try { data = JSON.parse(text); } catch { throw new Error(t('errInvalidJson')); }
+        let items;
+        if (Array.isArray(data)) items = data;
+        else if (data && typeof data === 'object') {
+            items = [data.entries, data.failed, data.items, data.records].find(Array.isArray);
+            if (!items) {
+                items = Object.entries(data).filter(([key, value]) =>
+                    !['kind', 'version', 'exportedAt', 'count'].includes(key) &&
+                    (typeof value === 'string' || typeof value === 'number'));
+            }
+        } else throw new Error(t('errUnrecognizedImport'));
+
+        const entries = new Map();
+        const names = new Map();
+        let invalid = 0;
+        let numeric = 0;
+        for (const item of items) {
+            let raw = item;
+            let reason;
+            let name = '';
+            if (Array.isArray(item)) [raw, reason] = item;
+            else if (item && typeof item === 'object') {
+                raw = item.id ?? item.steamID ?? item.steamid ?? item.steamId;
+                reason = item.reason ?? item.error;
+                if (typeof item.name === 'string') name = item.name.replace(/\s+/g, ' ').trim().slice(0, 64);
+            }
+            // JSON 数字在解析时已经可能舍入，不能把它再转换成收件人。
+            if (typeof raw === 'number') { numeric++; continue; }
+            const id = typeof raw === 'string' ? raw.trim() : '';
+            if (!isSteamId64(id)) { invalid++; continue; }
+            if (name && !names.has(id)) names.set(id, name);
+            if (!entries.has(id)) entries.set(id, String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) || t('importedReason'));
+        }
+        return { entries: [...entries], names: [...names], invalid, numeric };
+    }
+
+    function importFailedRecordsFromText(text, filename) {
+        if (_posting || !accountMatches() || !isFriendsPage()) return alert(t('alertImportNotReady'));
+        const { entries, names, invalid, numeric } = parseFailedImport(text);
+        const listJoiner = currentLang() === 'en' ? ', ' : '，';
+        const numericNote = numeric ? t('importNumericNote', { n: numeric }) : '';
+        if (!entries.length) {
+            const notes = [invalid && t('importInvalidNote', { n: invalid }), numericNote].filter(Boolean);
+            alert(notes.length ? t('alertImportNoValidIds', { notes: notes.join(listJoiner) }) : t('alertImportEmpty'));
+            return;
+        }
+        const current = FailedStore.load();
+        const sent = SentStore.load();
+        const toImport = [];
+        let added = 0;
+        let updated = 0;
+        let completed = 0;
+        const priorNote = priorUncertainNote();
+        for (const [id, reason] of entries) {
+            const priorUncertain = isNetworkUncertainError(current.get(id));
+            // 旧版双写仍按待核实处理。已完成的好友不会因导入变成待补发。
+            if (sent.has(id) && !priorUncertain) {
+                completed++;
+                continue;
+            }
+            const retainedWarning = priorUncertain && !isNetworkUncertainError(reason) ? priorNote : '';
+            toImport.push([id, reason + retainedWarning]);
+            if (current.has(id)) updated++;
+            else added++;
+        }
+        const skipped = [
+            completed > 0 && t('importCompletedNote', { n: completed }),
+            invalid > 0 && t('importInvalidNote', { n: invalid }),
+            numericNote
+        ].filter(Boolean).join(listJoiner);
+        const skipNote = skipped ? listJoiner + skipped : '';
+        if (toImport.length === 0) {
+            alert(t('alertImportNoneApplicable', { note: skipNote }));
+            return;
+        }
+        const fileLabel = filename ? t('importFileLabel', { filename }) : '';
+        const mergeNote = t('importMergeNote', { added, updated, skipNote });
+        if (!confirm(t('confirmImport', { count: toImport.length, mergeNote, fileLabel }))) return;
+        FailedStore.merge(toImport);
+        if (names.length) NameStore.putMany(names);
+        appendLog(t('logImported', { count: toImport.length, mergeNote }));
+        updateCounter();
+    }
+
+    function pickFailedImportFile() {
+        if (_posting) return alert(t('alertAbortBeforeImport'));
+        const input = document.getElementById('fp_import_failed_file');
+        if (!input) return;
+        input.value = '';
+        input.click();
+    }
+
+    function onFailedImportFileChange(e) {
+        const input = e.target;
+        const file = input && input.files && input.files[0];
+        if (!file) return;
+        const account = dataAccount;
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                if (_posting || account !== dataAccount || !accountMatches()) return alert(t('alertImportContextChanged'));
+                withProgressLock(() => {
+                    try { importFailedRecordsFromText(String(reader.result || ''), file.name); }
+                    catch (err) { alert(t('alertImportFailed', { msg: err.message || err })); }
+                });
+            } catch (err) {
+                alert(t('alertImportFailed', { msg: err && err.message ? err.message : err }));
+            } finally {
+                input.value = '';
+            }
+        };
+        reader.onerror = () => {
+            input.value = '';
+            alert(t('alertFileReadFailed'));
+        };
+        reader.readAsText(file, 'UTF-8');
+    }
+
+    /* ══════════════════════════════════════════
+       7b. 查看失败/可疑列表
+    ══════════════════════════════════════════ */
+    function purgeNotAllowedFailed(onlyIds, opts) {
+        const failed = FailedStore.load();
+        const want = onlyIds && onlyIds.length
+            ? new Set(onlyIds.map(String))
+            : null;
+        const ids = [];
+        let uncertainSkipped = 0;
+        for (const [id, reason] of failed) {
+            if (!isCommentNotAllowedError(reason)) continue;
+            if (want && !want.has(String(id))) continue;
+            if (isNetworkUncertainError(reason)) {
+                uncertainSkipped++;
+                continue;
+            }
+            ids.push(id);
+        }
+        if (ids.length === 0) {
+            appendLog(uncertainSkipped > 0
+                ? t('logNaSkippedUncertain', { n: uncertainSkipped })
+                : t('logNoNaToPurge'));
+            return 0;
+        }
+        const needConfirm = !opts || opts.confirm !== false;
+        if (needConfirm && !confirm(t('confirmPurgeNa', { n: ids.length }))) return 0;
+
+        const map = FailedStore.load();
+        const sent = SentStore.load();
+        let n = 0;
+        const purgedIds = [];
+        for (const id of ids) {
+            const reason = map.get(id);
+            if (!map.has(id) || !isCommentNotAllowedError(reason) || isNetworkUncertainError(reason)) continue;
+            sent.add(id);
+            map.delete(id);
+            purgedIds.push(id);
+            n++;
+        }
+        SentStore.replace(sent);
+        FailedStore.save(map);
+        appendLog(t('logPurgedNa', { n }) + (uncertainSkipped > 0 ? t('logNaSkippedUncertainNote', { n: uncertainSkipped }) : ''));
+        if (!onlyIds) {
+            if (uncertainSkipped === 0) {
+                $('.fp-not-allowed-block').remove();
+            } else {
+                const purgedSet = new Set(purgedIds);
+                $('.fp-not-allowed-block .fp-na-item').filter((_, el) =>
+                    purgedSet.has($(el).find('.fp-purge-not-allowed-one').attr('data-id') || '')
+                ).remove();
+            }
+        }
+        updateCounter();
+        return n;
+    }
+
+    function showFailedList() {
+        const failed = FailedStore.load();
+        if (failed.size === 0) {
+            appendLog(t('logFailedEmpty'));
+            appendLog(`<a href="#" class="fp-import-failed" style="color:#66c0f4;">${escapeHtml(t('linkImportFailedRecord'))}</a>`);
+            return;
+        }
+        const actionable = [];
+        const notAllowed = [];
+        for (const [id, reason] of failed) {
+            if (isCommentNotAllowedError(reason)) notAllowed.push([id, reason]);
+            else actionable.push([id, reason]);
+        }
+        appendLog(escapeHtml(t('logFailedHeader', { n: failed.size })));
+        appendLog(`<a href="#" class="fp-export-failed" style="color:#66c0f4;margin-right:12px;">${escapeHtml(t('linkExportFailed'))}</a>
+                   <a href="#" class="fp-import-failed" style="color:#66c0f4;">${escapeHtml(t('linkImportFailed'))}</a>`);
+        if (actionable.length > 0) {
+            const possible = computePostingPlan('retry').uncertainIds.size;
+            const optIn = possible ? `<label><input type="checkbox" class="fp-include-uncertain">${escapeHtml(t('includeUncertainLabel', { n: possible }))}</label> ` : '';
+            appendLog(`<span class="fp-retry-controls">${optIn}<a href="#" class="fp-retry-all-failed" style="color:#ffa;margin-right:12px;">${escapeHtml(t('linkRetryAll'))}</a></span>
+                       <a href="#" class="fp-skip-all-failed" style="color:#f66;">${escapeHtml(t('linkSkipAll'))}</a>`);
+            for (const [id, reason] of actionable) {
+                const safeId = escapeHtml(id);
+                appendLog(
+                    `<span class="fp-fail-row" data-id="${safeId}">${idLink(id)} → <span class="fp-fail-reason" style="color:#f93;">${escapeHtml(reason)}</span>` +
+                    `<a href="#" class="fp-retry-one" data-id="${safeId}" style="color:#ffa;margin-left:8px;">${escapeHtml(t('linkRetryOne'))}</a>` +
+                    `<a href="#" class="fp-skip-one" data-id="${safeId}" style="color:#f66;margin-left:4px;">${escapeHtml(t('linkSkipOne'))}</a></span>`
+                );
+            }
+        }
+        if (notAllowed.length > 0) {
+            const itemsHtml = notAllowed.map(([id, reason]) =>
+                `<div class="fp-na-item">${idLink(id)} → <span style="color:#f93;">${escapeHtml(reason)}</span>` +
+                `<a href="#" class="fp-purge-not-allowed-one" data-id="${escapeHtml(id)}" style="color:#f66;margin-left:8px;">${escapeHtml(t('linkRemoveOne'))}</a></div>`
+            ).join('');
+            appendLog(
+                `<span class="fp-not-allowed-block">` +
+                `${escapeHtml(t('naBlockHeader', { n: notAllowed.length }))}` +
+                `<a href="#" class="fp-toggle-not-allowed" style="color:#66c0f4;text-decoration:underline;cursor:pointer;">${escapeHtml(t('toggleExpand'))}</a>` +
+                `<a href="#" class="fp-purge-not-allowed" style="color:#f66;margin-left:10px;text-decoration:underline;cursor:pointer;">${escapeHtml(t('linkPurgeNaAll'))}</a>` +
+                `<div class="fp-not-allowed-wrap" style="display:none;margin-top:4px;padding:4px 0 0 8px;border-left:2px solid #2a475e;">${itemsHtml}</div>` +
+                `</span>`
+            );
+        }
+        appendLog(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+        appendLog(escapeHtml(t('logFailedFooterNote')));
+    }
+
+    /* ══════════════════════════════════════════
+       8. 全部重试失败项
+    ══════════════════════════════════════════ */
+    function preparePosts(kind, candidates = null, includeUncertain = false) {
+        if (_posting) return alert(t('alertAlreadyPosting'));
+        if (!isFriendsPage()) return alert(t('alertNotFriendsPage'));
+        return withProgressLock(() => confirmPosts(kind, candidates, includeUncertain));
+    }
+
+    function confirmPosts(kind, candidates, includeUncertain) {
+        flushDraft();
+        if (!_posting) syncVisualFromStore();
+        const plan = computePostingPlan(kind, candidates, includeUncertain);
+        const total = plan.ids.length;
+        const skipped = skipSummary(plan.skipped);
+        if (!total) {
+            const text = t('noEligibleRecipients') + (skipped ? (currentLang() === 'en' ? ` (${skipped})` : `（${skipped}）`) : '');
+            if (kind === 'send') alert(text);
+            else appendLog(text);
+            return;
+        }
+        const message = ($('#fp_textarea').val() || '').trim();
+        if (!message) return alert(t('alertNoMessage'));
+        if (hasNamePlaceholder(message)) {
+            const emptyRendered = plan.ids.some(id => !renderCommentForFriend(message, id).trim());
+            if (emptyRendered) return alert(t('alertEmptyRenderedName'));
+        }
+        if (!window.g_sessionID) return alert(t('alertNoSessionId'));
+        const sec = getDelaySec();
+        const uncertainCount = includeUncertain ? plan.uncertainIds.size : 0;
+        const action = t(kind === 'send' ? 'actionSend' : 'actionRetry');
+        const lines = [t('confirmPlanSummary', {
+            action,
+            total,
+            sec,
+            est: waitEstimate(total, sec),
+            jitter: isJitterEnabled() ? t('jitterNote') : ''
+        })];
+        if (kind === 'single') {
+            lines.push(t('confirmSingleTarget', { target: friendDisplayText(plan.ids[0]) }));
+        } else {
+            const previewLimit = 5;
+            const previewList = plan.ids.slice(0, previewLimit).map(id => friendDisplayText(id)).join(t('previewJoiner'));
+            lines.push(t('confirmPreviewList', {
+                list: `${previewList}${total > previewLimit ? t('previewEtc', { total }) : ''}`
+            }));
+        }
+        if (message.length > COMMENT_MAX_LEN) {
+            lines.push(t('confirmMsgTooLong', { len: message.length, max: COMMENT_MAX_LEN }));
+        }
+        if (hasNamePlaceholder(message)) {
+            const sample = renderCommentForFriend(message, plan.ids[0]);
+            const missingNames = plan.ids.filter(id => !friendNameById(id, false)).length;
+            lines.push(t('confirmNamePreview', { sample: `${sample.slice(0, 120)}${sample.length > 120 ? '…' : ''}` }));
+            lines.push(t('confirmNameRemarkWarn'));
+            if (missingNames > 0) lines.push(t('confirmNameMissingCount', { n: missingNames }));
+        }
+        if (kind === 'send') {
+            const visible = new Set(allFriendIds());
+            const absent = plan.ids.filter(id => !visible.has(id)).length;
+            if (absent) lines.push(t('confirmAbsentCount', { n: absent }));
+        }
+        if (uncertainCount) lines.push(t('confirmUncertainWarn', { n: uncertainCount }));
+        if (skipped) lines.push(t('confirmSkippedLine', { skipped }));
+        lines.push(t('confirmStartQuestion'));
+        if (!confirm(lines.join('\n'))) return;
+        if (!accountMatches() || !isFriendsPage()) return alert(t('alertContextChangedBeforeStart'));
+        if (kind === 'send') $('#fp_status').empty().show();
+        appendLog(t('logStartJob', { action, total }) + (skipped ? t('logStartJobSkipped', { skipped: escapeHtml(skipped) }) : ''));
+        return queuePosts(kind, plan, message);
+    }
+
+    function retryAllFailed(includeUncertain = false) {
+        preparePosts('retry', null, includeUncertain);
+    }
+
+    function startPosting() {
+        preparePosts('send');
+    }
+
+    /* ══════════════════════════════════════════
+       10. 判断当前是否在好友列表页
+    ══════════════════════════════════════════ */
+    function isFriendsRoute() {
+        const match = /^\/(?:id\/[^/]+|profiles\/7656119\d{10})(?:\/(friends))?\/?$/.exec(location.pathname);
+        if (!match) return false;
+        const active = document.querySelector('.friends_nav a[data-navid].active');
+        return active ? active.getAttribute('data-navid') === 'friends' : match[1] === 'friends';
+    }
+
+    function isFriendsPage() {
+        return isFriendsRoute() && !!document.getElementById('manage_friends');
+    }
+
+    const _dangerObserver = new MutationObserver(removeDangerButtons);
+    let _observedActions = null;
+    let _activeContainer = null;
+    let _lastInitURL = '';
+    let _navTimer = null;
+    let _readyTimer = null;
+    let _readyAttempts = 0;
+    let _observedURL = '';
+    let _observedHost = null;
+    let _observedRoute = false;
+
+    function syncManageActionObserver(host) {
+        const actions = host
+            ? host.querySelector('.manage_friend_actions_ctn') || document.querySelector('.manage_friend_actions_ctn')
+            : null;
+        if (_observedActions === actions) return;
+        _dangerObserver.disconnect();
+        _observedActions = actions;
+        if (actions) {
+            removeDangerButtons();
+            _dangerObserver.observe(actions, { childList: true, subtree: true, attributes: true, attributeFilter: ['onclick'] });
+        }
+    }
+
+    function initScript() {
+        const route = isFriendsRoute();
+        const host = route && document.getElementById('manage_friends');
+        const panel = $('#fp_poster_gui');
+        if (_posting) {
+            if (host && !panel.length) {
+                injectUI();
+                setPostingUI(true, _job.kind, _job);
+            }
+            return;
+        }
+        if (host && !prepareAccount(host)) return;
+        if (host && host === _activeContainer && _lastInitURL === location.href && panel.length) {
+            if (selectionRoot() !== _observedList) watchSelection();
+            if (_restoreTimer === null && needsRestore()) restoreSelection();
+            return;
+        }
+        cancelRestore();
+        disconnectSelectionObservers();
+        _activeContainer = host || null;
+        if (!host) {
+            flushDraft();
+            panel.remove();
+            $('#fp_account_notice').remove();
+            restoreDocumentTitle();
+            if (route && _readyTimer === null && _readyAttempts < 12) {
+                _readyAttempts++;
+                _readyTimer = setTimeout(() => {
+                    _readyTimer = null;
+                    initScript();
+                }, 500);
+            }
+            return;
+        }
+        clearTimeout(_readyTimer);
+        _readyTimer = null;
+        _readyAttempts = 0;
+        _lastInitURL = location.href;
+        wrapExecFriendAction();
+        removeDangerButtons();
+        syncManageActionObserver(host);
+        injectUI();
+        bindDelegates();
+        watchSelection();
+        if (Store.size() > 0 || followAll || isAutoSelectOnOpenEnabled()) {
+            ensureManageMode();
+            scheduleRestore(() => {
+                if (Store.size() > 0) restoreSelection();
+                else if (isAutoSelectOnOpenEnabled()) applyDefaultAll();
+                else if (_manualSel) restoreSelection();
+            }, 600);
+        } else {
+            updateCounter();
+        }
+    }
+
+    function onExternalStorageChange(event) {
+        if (!event || !event.key) return;
+        if (event.storageArea && event.storageArea !== localStorage) return;
+        if (!accountMatches() || !isFriendsPage() || _posting) return;
+        const k = event.key;
+        if (k === scoped(STORE_KEY) || k === scoped('fp_keep_empty')) {
+            if (localStorage.getItem(scoped('fp_keep_empty')) === '1' || Store.size() === 0) {
+                _manualSel = true;
+                followAll = false;
+                try {
+                    sessionStorage.setItem(scoped(MANUAL_KEY), '1');
+                    sessionStorage.removeItem(scoped('fp_follow_all'));
+                } catch { /* ignore */ }
+            }
+            if (k === scoped(STORE_KEY)) {
+                cancelRestore();
+                syncVisualFromStore();
+                updateCounter();
+            }
+        } else if (k === scoped(SENT_KEY) || k === scoped(FAILED_KEY) || k === scoped(EXCLUDE_KEY) ||
+            k === scoped(SCHEMES_KEY) || k === scoped(SCHEME_CURRENT_KEY)) {
+            refreshSchemeSelect();
+            updateCounter();
+        } else if (k === DELAY_KEY) {
+            const v = clampDelay(localStorage.getItem(DELAY_KEY));
+            const $el = $('#fp_delay');
+            if ($el.length && String($el.val()) !== String(v)) $el.val(v);
+            updateDelayHint();
+        } else if (k === prefsKey) {
+            const prefs = loadPrefs();
+            const prevRendered = $('#fp_poster_gui').attr('data-lang');
+            if (prevRendered && prevRendered !== currentLang()) {
+                flushDraft();
+                injectUI();
+                return;
+            }
+            $('#fp_lang_select').val(getLangPref());
+            $('#fp_jitter').prop('checked', prefs.jitter === true);
+            $('#fp_auto_cooldown').prop('checked', prefs.autoCooldown === true);
+            $('#fp_auto_select_open').prop('checked', prefs.autoSelectOnOpen === true);
+            updateDelayHint();
+        } else if (k === templatesKey) {
+            refreshTemplateSelect();
+        } else if (k === scoped(nameCacheKey)) {
+            NameStore.resetMem();
+            updateCounter();
+        }
+    }
+
+    function onNavigate(source) {
+        const route = isFriendsRoute();
+        const host = document.getElementById('manage_friends');
+        const changed = _observedURL !== location.href || _observedHost !== host || _observedRoute !== route;
+        if (changed || source === '导航点击' || source === t('navReasonClick')) {
+            flushDraft();
+            cancelRestore();
+            clearTimeout(_readyTimer);
+            _readyTimer = null;
+            _readyAttempts = 0;
+            _observedURL = location.href;
+            _observedHost = host;
+            _observedRoute = route;
+        }
+        syncManageActionObserver(route ? host : null);
+        if (_posting && $('#fp_poster_gui').length) return;
+        if (_navTimer !== null && !changed) return;
+        clearTimeout(_navTimer);
+        _navTimer = setTimeout(() => {
+            _navTimer = null;
+            initScript();
+        }, changed ? 0 : 400);
+    }
+
+    function watchAjaxNavigation() {
+        for (const name of ['pushState', 'replaceState']) {
+            const original = history[name];
+            history[name] = function () {
+                const result = original.apply(this, arguments);
+                onNavigate(name);
+                return result;
+            };
+        }
+        window.addEventListener('pagehide', () => {
+            flushDraft();
+            if (!_job) return;
+            _job.unloading = true;
+            setJobStop(_job, 'stopPageHide');
+            finishJob(_job);
+        });
+        window.addEventListener('storage', onExternalStorageChange);
+        window.addEventListener('pageshow', event => {
+            if (!event.persisted) return;
+            onNavigate(t('navReasonRestore'));
+            if (accountMatches()) withProgressLock(updateCounter, { quiet: true });
+        });
+        window.addEventListener('popstate', () => onNavigate('popstate'));
+        window.addEventListener('hashchange', () => onNavigate('hashchange'));
+        $(document).on('click', '.friends_nav a[data-navid]', () => onNavigate(t('navReasonClick')));
+        // 外层容器也可能由 SPA 替换。只处理导航、好友列表和管理面板的挂载变化。
+        new MutationObserver((mutations) => {
+            // 好友卡片的 class 由列表观察器处理。全页只关心导航标签及结构变化。
+            const structural = mutations.some(m => m.type === 'childList' && !m.target.closest?.('#fp_poster_gui'));
+            const navChanged = mutations.some(m => m.type === 'attributes' && m.target.matches('.friends_nav a[data-navid]'));
+            if (!structural && !navChanged) return;
+            const host = document.getElementById('manage_friends');
+            const route = isFriendsRoute();
+            const accountChanged = host && route && !_posting && !bindingAccount && currentAccount() !== (accountError || dataAccount);
+            if (_observedHost !== host || _observedRoute !== route ||
+                (host && route && !document.getElementById('fp_poster_gui') && !document.getElementById('fp_account_notice')) ||
+                accountChanged) {
+                onNavigate(t('navReasonContainer'));
+                return;
+            }
+            if (host && route && structural) syncManageActionObserver(host);
+            if (_posting || _restoring || !host) return;
+            if (_activeContainer === host && selectionRoot() !== _observedList) onNavigate(t('navReasonList'));
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
+
+    setTimeout(() => {
+        watchAjaxNavigation();
+        onNavigate(t('navReasonStart'));
+    }, 1200);
+})();
