@@ -579,7 +579,7 @@ test('一键核验队列支持暂停 / 继续 / 中止', async t => {
 
     f.click('#fp_pause');
     assert.equal(f.txt('#fp_pause').trim(), '继续');
-    gets[0].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[0].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
     await f.advance(20000);
     assert.equal(gets.length, 1, '暂停期间不得继续核验');
@@ -587,7 +587,7 @@ test('一键核验队列支持暂停 / 继续 / 中止', async t => {
     f.click('#fp_pause');
     assert.equal(gets.length, 2);
     assert.equal(gets[1].id, B);
-    gets[1].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[1].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(f.read('fp_sent_ids').sort(), [A, B].sort());
     assert.deepEqual(f.read('fp_failed_ids'), []);
 
@@ -597,7 +597,7 @@ test('一键核验队列支持暂停 / 继续 / 中止', async t => {
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
     g.click('#fp_abort');
-    ggets[0].ok(own(g.w.g_steamID, 'anything', ago(600)));
+    ggets[0].ok(own(g.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(g.read('fp_failed_ids'), [[A, unknown], [B, unknown]]);
     assert.deepEqual(g.read('fp_sent_ids'), []);
     assert.equal(ggets.length, 1);
@@ -651,7 +651,7 @@ test('英文界面：读板选项、确认框、跳过/失败日志与一键核�
     f.click(link);
     assert.match(f.confirms.at(-1), /Verify 1 pending-verification record\(s\)\?/);
     assert.equal(cjk.test(f.confirms.at(-1)), false, '核验确认框泄漏：' + (f.confirms.at(-1).match(/[\u4e00-\u9fff]+/) || [''])[0]);
-    gets[2].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[2].ok(own(f.w.g_steamID, 'hello', ago(600)));
     assert.match(f.txt('#fp_status'), /Comment found on the board; marked completed/);
     assert.equal(f.txt(`.fp-fail-row[data-id="${C}"] .fp-row-resolved`).trim(), '✓ Confirmed sent');
     assert.equal(cjk.test(f.txt('#fp_status')), false, '核验日志泄漏：' + (f.txt('#fp_status').match(/[\u4e00-\u9fff]+/) || [''])[0]);
@@ -779,14 +779,14 @@ test('跨标签锁：一键核验从点击到 finishJob 全程持有 fp:posting 
     assert.match(f.txt('#fp_status'), /请在当前任务结束或中止后操作/);
 
     // 第一条 GET 回执后进入间隔等待，锁仍不得释放
-    gets[0].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[0].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     assert.equal(locks.held.has(lockName), true, '队列未收尾前锁不得提前释放');
     await f.advance(4000);
     assert.equal(gets.length, 2);
     assert.equal(gets[1].id, B);
     assert.equal(locks.held.has(lockName), true);
 
-    gets[1].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[1].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     await f.advance(4000);
     assert.equal(locks.held.has(lockName), false, 'finishJob 之后必须释放锁');
     assert.deepEqual(f.read('fp_failed_ids'), []);
@@ -827,7 +827,7 @@ test('存储写入失败：读板判重与核验确认都先写 SentStore，失�
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
     const restoreG = breakStorageKey(g.w, 'fp_sent_ids');
-    ggets[0].ok(own(g.w.g_steamID, 'anything', ago(600)));
+    ggets[0].ok(own(g.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(g.read('fp_failed_ids'), [[B, unknown]], '核验写入失败时绝不抹掉待核实');
     assert.deepEqual(g.read('fp_sent_ids'), []);
     assert.equal(g.find('#fp_submit').disabled, false);
@@ -837,7 +837,7 @@ test('存储写入失败：读板判重与核验确认都先写 SentStore，失�
     restoreG();
     g.click('.fp-verify-uncertain');
     assert.equal(ggets.length, 2, '存储恢复后必须能重新核验');
-    ggets[1].ok(own(g.w.g_steamID, 'anything', ago(600)));
+    ggets[1].ok(own(g.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(g.read('fp_failed_ids'), []);
     assert.deepEqual(g.read('fp_sent_ids'), [B]);
 });
@@ -922,7 +922,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
     assert.equal(gets.length, 2);
     assert.equal(gets[1].id, A);
     // 命中即视为限频解除：consecutiveRate 归零
-    gets[1].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[1].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
 
     await f.advance(4000);
@@ -934,7 +934,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
     await f.advance(65000);
     assert.equal(gets.length, 4);
     assert.equal(gets[3].id, B);
-    gets[3].ok(own(f.w.g_steamID, 'anything', ago(600)));
+    gets[3].ok(own(f.w.g_steamID, 'offline fixture', ago(600)));
     assert.deepEqual(f.read('fp_failed_ids'), []);
     assert.deepEqual(f.read('fp_sent_ids').sort(), [A, B].sort());
     assert.match(f.txt('#fp_progress_text'), /核验完毕/);
@@ -952,7 +952,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
     const ggets = board(g);
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
-    ggets[0].ok(own(g.w.g_steamID, 'anything', ago(600)));
+    ggets[0].ok(own(g.w.g_steamID, 'offline fixture', ago(600)));
     assert.equal(notes.length, 1, '核验收尾必须发桌面通知');
     assert.equal(notes[0].title, '✅ 好友留言核验完毕');
     assert.match(notes[0].body, /成功 1/);
@@ -972,7 +972,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
     const hgets = board(h);
     h.click('#fp_view_failed');
     h.click('.fp-verify-uncertain');
-    hgets[0].ok(own(h.w.g_steamID, 'anything', ago(600)));
+    hgets[0].ok(own(h.w.g_steamID, 'offline fixture', ago(600)));
     assert.equal(enNotes.length, 1);
     assert.equal(enNotes[0].title, '✅ Friend verification finished');
     assert.match(h.w.document.title, /^\[✅Verified 1\/1\]/);
@@ -985,7 +985,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
     k.click('.fp-verify-uncertain');
     k.w.localStorage.setItem('fp_ui_prefs', JSON.stringify({ lang: 'en' }));
     k.w.dispatchEvent(new k.w.StorageEvent('storage', { key: 'fp_ui_prefs', storageArea: k.w.localStorage }));
-    kgets[0].ok(own(k.w.g_steamID, 'anything', ago(600)));
+    kgets[0].ok(own(k.w.g_steamID, 'offline fixture', ago(600)));
     await k.advance(10);
     assert.equal(k.find('#fp_poster_gui').getAttribute('data-lang'), 'en');
     assert.match(k.w.document.title, /^\[✅Verified 1\/1\]/, '收尾重刷面板后标题必须仍是核验专属文案');

@@ -1,25 +1,26 @@
 {
-  "name": "steam-friends-commenter",
-  "version": "3.3.0",
-  "description": "Account-scoped Steam friends batch commenter userscript with bilingual (ZH/EN) UI, collapsible mini-bar, batch caps, card status filters, Spintax + dry-run preview, pre-send comment-board anti-duplicate reading, one-click verification of pending receipts, true pause/resume, desktop notifications, cross-tab locking, receipt verification, templates, and rate-limit cooldown.",
-  "license": "MIT",
-  "author": "QALAN",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/cdja390/steam-friends-commenter.git"
-  },
-  "scripts": {
-    "check": "node --check steam-friends-commenter.user.js",
-    "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs",
-    "test:chrome": "node --test --test-reporter=spec tests/chrome.test.cjs",
-    "test:all": "node --check steam-friends-commenter.user.js && node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs tests/chrome.test.cjs"
-  },
-  "devDependencies": {
-    "jquery": "^3.7.1",
-    "jsdom": "^26.1.0",
-    "playwright-core": "^1.51.0"
-  },
-  "engines": {
-    "node": ">=20"
-  }
+    "name": "steam-friends-commenter",
+    "version": "3.4.0",
+    "description": "Account-scoped Steam friends batch commenter userscript with bilingual (ZH/EN) UI, collapsible mini-bar, batch caps, card status filters, Spintax + dry-run preview, pre-send comment-board anti-duplicate reading, one-click verification of pending receipts, true pause/resume, desktop notifications, cross-tab locking, receipt verification, templates, and rate-limit cooldown.",
+    "license": "MIT",
+    "author": "QALAN",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/cdja390/steam-friends-commenter.git"
+    },
+    "scripts": {
+        "check": "node --check steam-friends-commenter.user.js",
+        "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs tests/v340.test.cjs",
+        "test:v340": "node --test --test-reporter=spec tests/v340.test.cjs",
+        "test:chrome": "node --test --test-reporter=spec tests/chrome.test.cjs",
+        "test:all": "node --check steam-friends-commenter.user.js && node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs tests/v340.test.cjs tests/chrome.test.cjs"
+    },
+    "devDependencies": {
+        "jquery": "^3.7.1",
+        "jsdom": "^26.1.0",
+        "playwright-core": "^1.51.0"
+    },
+    "engines": {
+        "node": ">=20"
+    }
 }

@@ -396,7 +396,7 @@ test('Chrome v3.3.0：发前读板 1d 跳过本人近期留言只发另一位，
         `<div class="commentthread_comment_text">${text}</div></div>`;
     const recent = Math.floor(Date.now() / 1000) - 600;
     const ownBoard = boardComment(one, recent, 'offline message');
-    const pendingBoard = boardComment(one, recent, 'whatever');
+    const pendingBoard = boardComment(one, recent, 'offline message');
 
     // 种入一条「回执待核实」记录，真刷新后由 fp_failed_ids 读入
     await p.evaluate(([id, reason]) => {
@@ -462,4 +462,104 @@ test('Chrome v3.3.0：发前读板 1d 跳过本人近期留言只发另一位，
     await p.waitForFunction(() => document.querySelector('.fp-row-resolved')?.textContent === '✓ 已确认送达', null, { timeout: 15000 });
     assert.match(await p.locator('#fp_status').innerText(), /留言板已确认留言，标记为已完成/);
     assert.equal(await p.locator('#fp_board_check').inputValue(), '1d');
+});
+
+test('Chrome v3.4.0：好友资料与标签模板跨刷新保留，空草稿混发且私密备注不进入留言', async t => {
+    const env = await environment(t, false, '', 'en');
+    const p = await env.open();
+    const cardA = p.locator(`.friend_block_v2[data-steamid="${id}"]`);
+    const cardB = p.locator(`.friend_block_v2[data-steamid="${other}"]`);
+    const modal = p.locator('#fp_profile_modal');
+    const privateNote = 'PRIVATE_CHROME_DO_NOT_SEND';
+    const alias = 'Captain';
+    const tag = 'Crew';
+    const custom = 'Personal greeting for {alias}';
+    const template = 'Thanks, {alias|friend}!';
+    const templateName = 'Crew greeting';
+    const selected = card => card.evaluate(el => el.classList.contains('selected'));
+    // 第二张 fixture 卡片默认隐藏，此场景需要在真实布局中操作两位好友。
+    const showSecondCard = () => cardB.evaluate(el => el.style.removeProperty('display'));
+    await showSecondCard();
+
+    await cardA.locator('.fp-card-edit-btn').click();
+    assert.equal(await selected(cardA), false);
+    assert.equal(await modal.getAttribute('data-fp-id'), id);
+    await modal.locator('#fp_pm_note').fill(privateNote);
+    await modal.locator('#fp_pm_alias').fill(alias);
+    await modal.locator('#fp_pm_tags').fill(tag);
+    await modal.locator('#fp_pm_custom_msg').fill(custom);
+    assert.equal(await modal.locator('.fp-outgoing-preview').textContent(), 'Personal greeting for Captain');
+    await modal.locator('#fp_pm_save').click();
+    await modal.waitFor({ state: 'detached' });
+    await cardA.locator('.fp-meta-note').click();
+    assert.equal(await selected(cardA), false);
+    assert.equal(await p.locator('#manage_friends').evaluate(el => el.classList.contains('managing')), false);
+
+    await cardB.locator('.fp-card-edit-btn').click();
+    assert.equal(await selected(cardB), false);
+    await modal.locator('#fp_pm_tags').fill(tag);
+    await modal.locator('#fp_pm_save').click();
+    await modal.waitFor({ state: 'detached' });
+
+    const draft = p.locator('#fp_textarea');
+    await draft.fill(template);
+    await p.locator('#fp_tpl_name').fill(templateName);
+    await p.locator('#fp_tpl_save').click();
+    const advanced = p.locator('#fp_drawer_advanced');
+    await advanced.locator('summary').click();
+    await advanced.locator('#fp_rule_tag').selectOption(tag);
+    await advanced.locator('#fp_rule_tpl').selectOption(templateName);
+    await advanced.locator('#fp_rule_bind').click();
+    await advanced.locator('.fp-rule-pill').waitFor();
+    assert.match(await advanced.locator('.fp-rule-pill').textContent(), /Crew → Crew greeting/);
+
+    const tagFilter = p.locator('#fp_tag_filter');
+    const search = p.locator('#fp_search_input');
+    await tagFilter.selectOption('__custom_msg__');
+    await cardB.waitFor({ state: 'hidden' });
+    assert.equal(await cardA.isVisible(), true);
+    await tagFilter.selectOption(tag);
+    await cardB.waitFor({ state: 'visible' });
+    await search.fill(privateNote);
+    await cardB.waitFor({ state: 'hidden' });
+    assert.equal(await cardA.isVisible(), true);
+    assert.equal(await selected(cardA), false);
+    assert.equal(await selected(cardB), false);
+    await search.fill('');
+    await cardB.waitFor({ state: 'visible' });
+
+    await draft.fill('');
+    await p.locator('#fp_delay').fill('1');
+    await p.locator('#fp_select_all').click();
+    assert.equal(await selected(cardA), true);
+    assert.equal(await selected(cardB), true);
+    assert.equal(await draft.inputValue(), '');
+    await p.locator('#fp_submit').click();
+    for (const index of [0, 1]) {
+        await p.waitForFunction(n => window.replies.length > n, index);
+        await p.evaluate(n => replies[n].resolve({ success: 1 }), index);
+    }
+    await p.waitForFunction(() => document.title.includes('✅Done 2/2'));
+    const sent = await p.evaluate(() => attempts.map((recipient, index) => [recipient, lastPayloads[index].comment]));
+    assert.deepEqual(sent, [[id, 'Personal greeting for Captain'], [other, 'Thanks, HiddenFriend!']]);
+    assert.equal(JSON.stringify(sent).includes(privateNote), false);
+    assert.match(await p.evaluate(() => dialogs.at(-1)), /Message sources: 1 custom, 1 tag template, 0 global/);
+
+    await p.reload();
+    await p.locator('#fp_poster_gui').waitFor();
+    await showSecondCard();
+    assert.equal(await draft.inputValue(), '');
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.fp_sent_ids)), [id, other]);
+    assert.match(await advanced.locator('.fp-rule-pill').textContent(), /Crew → Crew greeting/);
+    assert.equal(await advanced.locator('#fp_rule_tpl option').filter({ hasText: templateName }).count(), 1);
+    assert.equal(await cardA.locator('.fp-meta-note').getAttribute('title'), privateNote);
+    await cardA.locator('.fp-card-edit-btn').click();
+    assert.equal(await modal.locator('#fp_pm_note').inputValue(), privateNote);
+    assert.equal(await modal.locator('#fp_pm_alias').inputValue(), alias);
+    assert.equal(await modal.locator('#fp_pm_tags').inputValue(), tag);
+    assert.equal(await modal.locator('#fp_pm_custom_msg').inputValue(), custom);
+    await modal.locator('#fp_pm_cancel').click();
+    await cardB.locator('.fp-card-edit-btn').click();
+    assert.equal(await modal.locator('#fp_pm_tags').inputValue(), tag);
+    assert.equal(await modal.locator('.fp-outgoing-preview').textContent(), 'Thanks, HiddenFriend!');
 });

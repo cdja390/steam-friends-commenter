@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.3.0
+// @version      3.4.0
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
@@ -54,11 +54,17 @@
     const draftKey = 'fp_draft_msg';
     const nameCacheKey = 'fp_name_cache';
     const templatesKey = 'fp_msg_templates';
+    const profilesKey = 'fp_friend_profiles';
+    const tagRulesKey = 'fp_tag_rules';
     const prefsKey = 'fp_ui_prefs';
     const BATCH_LIMIT_VALUES = [0, 10, 20, 30, 50, 100];
     const CARD_FILTERS = ['all', 'pending', 'selected', 'failed', 'hide_excluded'];
     const PREVIEW_LIMIT = 10;
     let _activeFilter = 'all';
+    let _activeTagFilter = '';
+    let _activeSearchQuery = '';
+    let _searchTimer = null;
+    let _profileRefreshPending = false;
     let _filteringCards = false;
     let dataAccount = '';
     let accountSuffix = '';
@@ -159,6 +165,52 @@
             tplDelBtn: '删模板',
             insertNameBtn: '插入 {name}',
             insertNameTitle: '发送时自动替换为好友公开昵称，未读取到时回退为默认称呼',
+            insertAliasBtn: '插入 {alias}',
+            insertAliasTitle: '填入为好友设置的公开称呼，留空时使用好友公开昵称',
+            aliasSnippet: '{alias|朋友}',
+            alertMissingPerFriendTemplate: '有 {n} 位收件人缺少有效话术。请补充全局文案、单人专属话术或标签模板。',
+            confirmProfileSources: '话术来源：单人专属 {custom} 人、标签模板 {tag} 人、全局默认 {global} 人',
+            confirmMissingRule: '其中 {n} 位好友绑定的模板缺失或为空，已回退到全局文案。',
+            sourceCustom: '专属话术',
+            sourceTag: '标签：{tag} → {template}',
+            sourceGlobal: '全局文案',
+            sourceMissing: '缺少文案',
+            cardCustom: '✦ 专属',
+            cardRule: '🏷️ 模板',
+            profileEdit: '编辑好友资料',
+            profileNote: '私密备注（仅自己可见，绝不发送）',
+            profileAlias: '公开称呼（仅在文案含 {alias} 时发送，留空回退公开昵称）',
+            profileTags: '标签（用逗号分隔，最多 8 个）',
+            profileCopyTemplate: '复制模板',
+            profileCustom: '单人专属话术（留空则按标签绑定或全局文案；支持 {name} / {alias} / {A|B}）',
+            profilePreview: '实际发送预览',
+            profileSave: '保存',
+            profileClear: '清空资料',
+            profileCancel: '取消',
+            logProfileSaved: '已保存好友资料。',
+            logProfileCleared: '已清空好友资料。',
+            alertProfileStorage: '无法保存全部设置。请检查浏览器存储空间或权限。',
+            alertProfileInvalid: '好友资料、标签或模板无效。',
+            tagFilterAll: '全部标签',
+            tagFilterProfile: '有备注或专属话术',
+            tagFilterCustom: '有单人专属话术',
+            tagFilterUntagged: '未打标签',
+            searchFriends: '搜索昵称、ID、备注、称呼或标签',
+            tagRuleLabel: '标签模板',
+            ruleSelectTag: '选择标签',
+            ruleBind: '绑定',
+            ruleUnbind: '解绑',
+            ruleMoveUp: '提高优先级',
+            ruleMoveDown: '降低优先级',
+            ruleMissing: '模板缺失或为空',
+            profileBackup: '好友资料备份',
+            profileExport: '导出资料',
+            profileImport: '导入资料',
+            alertInvalidProfileBackup: '文件不是有效的好友资料备份。',
+            alertProfileImportTooLarge: '好友资料备份不能超过 5 MB。',
+            confirmProfileAccount: '此备份来自账号 {from}。要导入到当前账号 {to} 吗？',
+            confirmProfileImport: '合并 {profiles} 份好友资料和 {rules} 条标签规则，同名资料和规则采用导入内容。\n补充 {templates} 个缺失的模板，保留现有同名模板。继续吗？',
+            logProfileImported: '已导入 {profiles} 份资料、{rules} 条规则和 {templates} 个模板，跳过 {skipped} 条无效或超限记录。',
             nameSnippet: '{name|朋友}',
             clearMsgBtn: '清空文案',
             charHint: '字数 {len} / {max}',
@@ -500,6 +552,7 @@
             previewEmpty: '当前没有待发收件人',
             previewFallbackTag: '[无公开昵称/回退]',
             previewNote: '每次预览都会重新抽取 Spintax 随机分支，与真实发送时抽取的结果可能不同。',
+            previewPrivateNote: '私密备注：{note}',
             pauseBtn: '暂停',
             resumeBtn: '继续',
             logPaused: '⏸️ 已暂停发送，进度与跨标签锁保留，点「继续」恢复',
@@ -525,11 +578,11 @@
             stopBoardReadFailed: '已暂停，连续两条留言板读取失败，请稍后重试',
             resolvedBoardDup: '⏭️ 读板判重跳过',
             linkVerifyUncertain: '🔍 一键核验待核实 {n} 条',
-            confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录：逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n命中则标记为已完成，未命中保持待核实（无草稿文案时只按最近 2 小时内的本人留言兜底）。\n\n确定开始？',
+            confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录：逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n命中则标记为已完成，未命中保持待核实（好友没有可用话术时只按最近 2 小时内的本人留言兜底）。\n\n确定开始？',
             logVerifyNone: '当前没有「回执待核实」记录可核验',
             logStartVerify: '开始核验 {n} 条待核实记录',
             logVerifyConfirmed: '{prefix} ✅ 留言板已确认留言，标记为已完成',
-            logVerifyNotFound: '{prefix} ⚠️ 最近 6 条中未找到，保持待核实（无草稿文案时仅认最近 2 小时内的本人留言）',
+            logVerifyNotFound: '{prefix} ⚠️ 最近 6 条中未找到，保持待核实（好友没有可用话术时仅认最近 2 小时内的本人留言）',
             logVerifyReadErr: '{prefix} ⚠️ 留言板读取失败，保持待核实：{reason}',
             boardReadFailed: '留言板读取失败（HTTP {status}，{hint}） {reason}',
             boardLoginRequired: '留言板返回登录页，请先登录 Steam 后重试',
@@ -551,6 +604,52 @@
             tplDelBtn: 'Delete Tpl',
             insertNameBtn: 'Insert {name}',
             insertNameTitle: 'Automatically replaced with each friend\'s public nickname (falls back if unavailable)',
+            insertAliasBtn: 'Insert {alias}',
+            insertAliasTitle: 'Uses the salutation you set for the friend, or their public nickname if empty',
+            aliasSnippet: '{alias|friend}',
+            alertMissingPerFriendTemplate: '{n} recipient(s) have no usable message. Add a global draft, a custom message, or a tag template.',
+            confirmProfileSources: 'Message sources: {custom} custom, {tag} tag template, {global} global',
+            confirmMissingRule: '{n} recipient(s) use the global draft because a bound template is missing or blank.',
+            sourceCustom: 'Custom',
+            sourceTag: 'Tag: {tag} → {template}',
+            sourceGlobal: 'Global',
+            sourceMissing: 'No message',
+            cardCustom: '✦ Custom',
+            cardRule: '🏷️ Rule',
+            profileEdit: 'Edit friend profile',
+            profileNote: 'Private note (visible only to you, never sent)',
+            profileAlias: 'Public salutation (used only with {alias}, defaults to the public nickname)',
+            profileTags: 'Tags (comma-separated, up to 8)',
+            profileCopyTemplate: 'Copy template',
+            profileCustom: 'Custom message (leave blank to use tag rules or the global draft). Supports {name}, {alias}, and {A|B}.',
+            profilePreview: 'Outgoing message preview',
+            profileSave: 'Save',
+            profileClear: 'Clear profile',
+            profileCancel: 'Cancel',
+            logProfileSaved: 'Friend profile saved.',
+            logProfileCleared: 'Friend profile cleared.',
+            alertProfileStorage: 'Unable to save all settings. Check browser storage space or permissions.',
+            alertProfileInvalid: 'Invalid profile, tag, or template.',
+            tagFilterAll: 'All tags',
+            tagFilterProfile: 'With remark/custom',
+            tagFilterCustom: 'Custom message',
+            tagFilterUntagged: 'Untagged',
+            searchFriends: 'Search name, ID, note, alias, or tag',
+            tagRuleLabel: 'Tag templates',
+            ruleSelectTag: 'Select a tag',
+            ruleBind: 'Bind',
+            ruleUnbind: 'Unbind',
+            ruleMoveUp: 'Raise priority',
+            ruleMoveDown: 'Lower priority',
+            ruleMissing: 'Template missing or blank',
+            profileBackup: 'Friend profile backup',
+            profileExport: 'Export profiles',
+            profileImport: 'Import profiles',
+            alertInvalidProfileBackup: 'The file is not a valid friend profile backup.',
+            alertProfileImportTooLarge: 'Friend profile backups must be 5 MB or smaller.',
+            confirmProfileAccount: 'This backup belongs to account {from}. Import it into the current account {to}?',
+            confirmProfileImport: 'Merge {profiles} friend profiles and {rules} tag rules. Imported records replace matching profiles and tag rules.\nRestore {templates} missing templates and keep existing templates with the same names. Continue?',
+            logProfileImported: 'Imported {profiles} profiles, {rules} rules, and {templates} templates. Skipped {skipped} invalid or excess records.',
             nameSnippet: '{name|friend}',
             clearMsgBtn: 'Clear Text',
             charHint: '{len} / {max} chars',
@@ -857,7 +956,7 @@
             confirmPreviewList: 'Recipients: {list}',
             confirmMsgTooLong: '⚠️ Message is {len} chars (over {max} common limit) and may be rejected.',
             confirmNamePreview: 'First rendered preview: {sample}',
-            confirmNameRemarkWarn: 'Verify the rendered nickname contains no private alias before sending.',
+            confirmNameRemarkWarn: 'Verify the rendered nickname contains no private Steam remark before sending.',
             confirmNameMissingCount: '{n} friend(s) lack cached nicknames (fallback will be used).',
             confirmAbsentCount: '{n} saved recipient(s) are not currently shown in the visible friends list.',
             confirmUncertainWarn: 'Includes {n} possibly-sent friend(s). Retrying may post duplicates — check first.',
@@ -892,6 +991,7 @@
             previewEmpty: 'No pending recipients',
             previewFallbackTag: '[no public nickname / fallback]',
             previewNote: 'Every preview re-rolls Spintax branches, so the real send may pick different ones.',
+            previewPrivateNote: 'Private note: {note}',
             pauseBtn: 'Pause',
             resumeBtn: 'Resume',
             logPaused: '⏸️ Sending paused; progress and cross-tab lock are kept — click Resume to continue',
@@ -917,11 +1017,11 @@
             stopBoardReadFailed: 'Paused after 2 consecutive board read failures; please retry later',
             resolvedBoardDup: '⏭️ Skipped by board check',
             linkVerifyUncertain: '🔍 Auto-verify {n} pending',
-            confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}.\nMatched items are marked completed; the rest stay pending (with no draft text only the last 2h of your own comments count).\n\nStart now?',
+            confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}.\nMatched items are marked completed; the rest stay pending (if a friend has no usable message, only your own comments from the last 2h count).\n\nStart now?',
             logVerifyNone: 'No pending-verification records to verify',
             logStartVerify: 'Starting verification for {n} pending record(s)',
             logVerifyConfirmed: '{prefix} ✅ Comment found on the board; marked completed',
-            logVerifyNotFound: '{prefix} ⚠️ Not found in the latest 6; kept pending (with no draft text only the last 2h of your own comments count)',
+            logVerifyNotFound: '{prefix} ⚠️ Not found in the latest 6; kept pending (if a friend has no usable message, only your own comments from the last 2h count)',
             logVerifyReadErr: '{prefix} ⚠️ Board read failed; kept pending: {reason}',
             boardReadFailed: 'Board read failed (HTTP {status}, {hint}) {reason}',
             boardLoginRequired: 'The comment board returned a login page; sign in to Steam and retry',
@@ -1258,16 +1358,17 @@
             return Object.keys(this._load()).sort((a, b) => a.localeCompare(b, loc));
         },
         get(name) {
-            const rec = this._load()[name];
+            return this.textFrom(this._load(), name);
+        },
+        textFrom(all, name) {
+            if (!Object.hasOwn(all, name)) return null;
+            const rec = all[name];
             if (typeof rec === 'string') return rec;
-            if (rec && typeof rec.text === 'string') return rec.text;
-            return null;
+            return rec && typeof rec.text === 'string' ? rec.text : null;
         },
         has(name) { return this.get(name) !== null; },
         put(name, text) {
-            const all = this._load();
-            all[name] = { text: String(text), updatedAt: Date.now() };
-            this._save(all);
+            this._save({ ...this._load(), [name]: { text: String(text), updatedAt: Date.now() } });
         },
         remove(name) {
             const all = this._load();
@@ -1275,6 +1376,241 @@
             this._save(all);
         }
     };
+
+    const PROFILE_CAP = 2500;
+    const PROFILE_BACKUP_KIND = 'steam-friends-commenter-profiles';
+    const PROFILE_BACKUP_MAX_BYTES = 5 * 1024 * 1024;
+    const IMPORTED_TEMPLATE_MAX_LEN = 5000;
+    const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+
+    function plainObject(value) {
+        if (!value || typeof value !== 'object') return false;
+        const proto = Object.getPrototypeOf(value);
+        return proto === Object.prototype || proto === null;
+    }
+
+    function singleLine(value, max) {
+        return typeof value === 'string'
+            ? value.replace(/\s+/g, ' ').replace(CONTROL_CHARS, '').trim().slice(0, max).trimEnd()
+            : '';
+    }
+
+    function sanitizeTag(value) {
+        if (typeof value !== 'string' || /[,，;；\u0000-\u001f\u007f-\u009f]/.test(value)) return '';
+        return singleLine(value, 20);
+    }
+
+    function parseProfileTags(text) {
+        return String(text || '').split(/[,，;；\n]+/).map(s => s.trim());
+    }
+
+    function storedTimestamp(value) {
+        return Number.isFinite(value) && value > 0 ? value : 0;
+    }
+
+    function sanitizeFriendProfile(data) {
+        if (!plainObject(data)) return null;
+        const note = singleLine(data.note, 120);
+        const alias = singleLine(data.alias, 32);
+        const tags = Array.isArray(data.tags) ? [...new Set(data.tags.map(sanitizeTag).filter(Boolean))].slice(0, 8) : [];
+        const msg = typeof data.customMsg === 'string' ? data.customMsg.trimEnd().slice(0, COMMENT_MAX_LEN).trimEnd() : '';
+        const customMsg = msg.trim() ? msg : '';
+        if (!note && !alias && !tags.length && !customMsg) return null;
+        return { note, alias, tags, customMsg, updatedAt: storedTimestamp(data.updatedAt) };
+    }
+
+    function readConfigObject(raw) {
+        try { return JSON.parse(raw || '{}'); } catch { return {}; }
+    }
+
+    const FriendProfileStore = {
+        _mem: null,
+        _normalize(raw) {
+            const profiles = Object.create(null);
+            if (!plainObject(raw)) return profiles;
+            for (const [id, data] of Object.entries(raw)) {
+                if (!isSteamId64(id)) continue;
+                const profile = sanitizeFriendProfile(data);
+                if (profile) profiles[id] = profile;
+            }
+            return profiles;
+        },
+        _prune(profiles, preferredIds = new Set()) {
+            const ids = Object.keys(profiles);
+            if (ids.length > PROFILE_CAP) {
+                ids.sort((a, b) => Number(preferredIds.has(a)) - Number(preferredIds.has(b)) ||
+                    profiles[a].updatedAt - profiles[b].updatedAt);
+                ids.slice(0, ids.length - PROFILE_CAP).forEach(id => delete profiles[id]);
+            }
+            return profiles;
+        },
+        load() {
+            const key = scoped(profilesKey);
+            let raw;
+            try { raw = localStorage.getItem(key); } catch { return Object.create(null); }
+            if (this._mem?.key !== key || this._mem.raw !== raw) {
+                this._mem = { key, raw, profiles: this._prune(this._normalize(readConfigObject(raw))) };
+            }
+            return this._mem.profiles;
+        },
+        get(id) { return this.load()[id] || null; },
+        _save(profiles) {
+            localStorage.setItem(scoped(profilesKey), JSON.stringify(this._prune(profiles)));
+            this.resetMem();
+        },
+        put(id, data) {
+            if (!isSteamId64(id)) throw new Error(t('alertProfileInvalid'));
+            const profiles = this.exportAll();
+            delete profiles[id];
+            const profile = sanitizeFriendProfile({ ...data, updatedAt: Date.now() });
+            if (profile) profiles[id] = profile;
+            this._save(profiles);
+        },
+        remove(id) {
+            if (!isSteamId64(id) || !this.get(id)) return;
+            const profiles = this.exportAll();
+            delete profiles[id];
+            this._save(profiles);
+        },
+        allTags() {
+            const counts = new Map();
+            for (const { tags } of Object.values(this.load())) {
+                for (const tag of tags) counts.set(tag, (counts.get(tag) || 0) + 1);
+            }
+            const loc = currentLang() === 'en' ? 'en' : 'zh';
+            return [...counts].sort(([a], [b]) => a.localeCompare(b, loc)).map(([tag, count]) => ({ tag, count }));
+        },
+        idsByTag(tag) {
+            return new Set(Object.entries(this.load()).filter(([, profile]) => profile.tags.includes(tag)).map(([id]) => id));
+        },
+        count() { return Object.keys(this.load()).length; },
+        exportAll() { return this._normalize(this.load()); },
+        prepareImport(rawProfiles) {
+            const incoming = this._normalize(rawProfiles);
+            const ids = Object.keys(incoming);
+            const updatedAt = Date.now();
+            for (const id of ids) incoming[id].updatedAt = updatedAt;
+            const profiles = this._prune({ ...this.load(), ...incoming }, new Set(ids));
+            const imported = ids.filter(id => Object.hasOwn(profiles, id)).length;
+            return { profiles, imported, skipped: Object.keys(rawProfiles).length - imported };
+        },
+        resetMem() { this._mem = null; }
+    };
+
+    function sanitizeRuleTemplate(value) {
+        return typeof value === 'string' ? value.replace(CONTROL_CHARS, '').trim().slice(0, 30).trimEnd() : '';
+    }
+
+    const TagRuleStore = {
+        _mem: null,
+        _normalize(raw) {
+            const bindings = Object.create(null);
+            const order = new Set();
+            if (plainObject(raw) && plainObject(raw.bindings)) {
+                for (const [key, rec] of Object.entries(raw.bindings)) {
+                    const tag = sanitizeTag(key);
+                    const template = plainObject(rec) ? sanitizeRuleTemplate(rec.template) : '';
+                    if (tag && template) bindings[tag] = { template, updatedAt: storedTimestamp(rec.updatedAt) };
+                }
+                if (Array.isArray(raw.order)) {
+                    for (const key of raw.order) {
+                        const tag = sanitizeTag(key);
+                        if (bindings[tag]) order.add(tag);
+                    }
+                }
+                Object.keys(bindings).forEach(tag => order.add(tag));
+            }
+            return { order: [...order], bindings };
+        },
+        load() {
+            const key = scoped(tagRulesKey);
+            let raw;
+            try { raw = localStorage.getItem(key); } catch { return this._normalize(null); }
+            if (this._mem?.key !== key || this._mem.raw !== raw) {
+                this._mem = { key, raw, rules: this._normalize(readConfigObject(raw)) };
+            }
+            return this._mem.rules;
+        },
+        _save(rules) {
+            localStorage.setItem(scoped(tagRulesKey), JSON.stringify(rules));
+            this.resetMem();
+        },
+        get(tag) { return this.load().bindings[sanitizeTag(tag)]?.template || ''; },
+        bind(tag, templateName) {
+            tag = sanitizeTag(tag);
+            const template = sanitizeRuleTemplate(templateName);
+            if (!tag || !template) throw new Error(t('alertProfileInvalid'));
+            const rules = this.exportAll();
+            if (!Object.hasOwn(rules.bindings, tag)) rules.order.push(tag);
+            rules.bindings[tag] = { template, updatedAt: Date.now() };
+            this._save(rules);
+        },
+        unbind(tag) {
+            tag = sanitizeTag(tag);
+            const rules = this.exportAll();
+            delete rules.bindings[tag];
+            rules.order = rules.order.filter(key => key !== tag);
+            this._save(rules);
+        },
+        move(tag, delta) {
+            const rules = this.exportAll();
+            const from = rules.order.indexOf(sanitizeTag(tag));
+            const to = from + delta;
+            if (from < 0 || Math.abs(delta) !== 1 || to < 0 || to >= rules.order.length) return;
+            [rules.order[from], rules.order[to]] = [rules.order[to], rules.order[from]];
+            this._save(rules);
+        },
+        list() {
+            const { order, bindings } = this.load();
+            const templates = TemplateStore._load();
+            return order.map(tag => {
+                const { template } = bindings[tag];
+                return { tag, template, missing: !TemplateStore.textFrom(templates, template)?.trim() };
+            });
+        },
+        exportAll() { return this._normalize(this.load()); },
+        importData(rawRules, mode) {
+            const incoming = this._normalize(rawRules);
+            if (mode === 'replace') {
+                this._save(incoming);
+            } else {
+                const current = this.load();
+                // Keep local-only tags in place and fill shared slots in backup order.
+                let nextIncoming = 0;
+                const order = current.order.map(tag => Object.hasOwn(incoming.bindings, tag)
+                    ? incoming.order[nextIncoming++]
+                    : tag);
+                this._save({
+                    order: order.concat(incoming.order.slice(nextIncoming)),
+                    bindings: { ...current.bindings, ...incoming.bindings }
+                });
+            }
+            return { imported: incoming.order.length,
+                skipped: (plainObject(rawRules?.bindings) ? Object.keys(rawRules.bindings).length : 0) - incoming.order.length };
+        },
+        resetMem() { this._mem = null; }
+    };
+
+    function resolveFriendTemplate(steamID, globalDraft, profile = FriendProfileStore.get(steamID), config = null) {
+        const custom = profile?.customMsg.trim();
+        if (custom) return { template: custom, source: 'custom' };
+        let missingTemplate = '';
+        if (profile?.tags.length) {
+            const { order, bindings } = config?.rules || TagRuleStore.load();
+            const tags = new Set(profile.tags);
+            const templates = config?.templates || TemplateStore._load();
+            const priority = [...new Set([...order.filter(tag => tags.has(tag)), ...profile.tags])];
+            for (const tag of priority) {
+                if (!Object.hasOwn(bindings, tag)) continue;
+                const templateName = bindings[tag].template;
+                const template = TemplateStore.textFrom(templates, templateName)?.trim();
+                if (template) return { template, source: 'tag', tag, templateName };
+                if (!missingTemplate) missingTemplate = templateName;
+            }
+        }
+        const template = String(globalDraft || '').trim();
+        return { template, source: template ? 'global' : 'missing', ...(missingTemplate && { missingTemplate }) };
+    }
 
     const SchemeStore = {
         _load() {
@@ -1364,7 +1700,7 @@
 
     function extractCardName(el, includeRemark = false) {
         if (!el) return '';
-        const baseDrop = '.friend_small_text, .friend_game_link, .friend_status_offline, .friend_status_online, .friend_status_in-game';
+        const baseDrop = '.friend_small_text, .friend_game_link, .friend_status_offline, .friend_status_online, .friend_status_in-game, .fp-card-meta, .fp-card-edit-btn';
         const drop = includeRemark ? baseDrop : baseDrop + ', .nickname_block';
         const nameEl = el.querySelector('.friend_block_name');
         if (nameEl) {
@@ -2004,6 +2340,7 @@
         TemplateStore.put(name, content);
         $('#fp_tpl_name').val(name);
         refreshTemplateSelect(name);
+        refreshProfileUI();
         appendLog(t('logSavedTpl', { name: escapeHtml(name) }));
     }
 
@@ -2015,6 +2352,7 @@
         TemplateStore.remove(name);
         $('#fp_tpl_name').val('');
         refreshTemplateSelect('');
+        refreshProfileUI();
         appendLog(t('logDeletedTpl', { name: escapeHtml(name) }));
     }
 
@@ -2036,93 +2374,87 @@
         updateCharCount();
     }
 
+    const DYNAMIC_PLACEHOLDER = /\{(name|alias)(?:\|([^}]{0,30}))?\}/g;
+    const SPINTAX_GROUP = /\{([^{}|]+(?:\|[^{}|]+)+)\}/g;
+
     function hasNamePlaceholder(text) {
-        return /\{name(?:\|([^}]{0,30}))?\}/.test(String(text || ''));
+        return /\{name(?:\|[^}]{0,30})?\}/.test(text);
+    }
+
+    function hasAliasPlaceholder(text) {
+        return /\{alias(?:\|[^}]{0,30})?\}/.test(text);
+    }
+
+    function guardPlaceholders(template) {
+        const tokens = [];
+        const text = String(template || '').replace(DYNAMIC_PLACEHOLDER, (full, kind, fallback = '') => {
+            const sentinel = kind === 'name' ? 'FPN' : 'FPA';
+            tokens.push({ kind, fallback });
+            return `\u0000${sentinel}${tokens.length - 1}\u0000`;
+        });
+        return { text, tokens };
+    }
+
+    function substitutePlaceholders(text, tokens, steamID, profile) {
+        if (!tokens.length) return text;
+        let name;
+        return text.replace(/\u0000FP[NA](\d+)\u0000/g, (full, index) => {
+            const token = tokens[index];
+            if (!token) return full;
+            if (token.kind === 'alias' && profile?.alias) return profile.alias;
+            name ??= friendNameById(steamID, false);
+            return name || token.fallback;
+        });
     }
 
     function hasSpintax(text) {
-        // 先剔除 {name...} 占位符，避免把 {name|朋友} 误判为 Spintax 分支。
-        const stripped = String(text || '').replace(/\{name(?:\|([^}]{0,30}))?\}/g, '');
-        return /\{([^{}|]+(?:\|[^{}|]+)+)\}/.test(stripped);
+        return /\{[^{}|]+(?:\|[^{}|]+)+\}/.test(guardPlaceholders(text).text);
     }
 
     function resolveSpintax(text) {
         const s = String(text || '');
-        return s.replace(/\{([^{}|]+(?:\|[^{}|]+)+)\}/g, (full, body) => {
+        return s.replace(SPINTAX_GROUP, (full, body) => {
             const parts = String(body).split('|');
             return parts[Math.floor(Math.random() * parts.length)];
         });
     }
 
-    /* 取每个 Spintax 组里 trim 后最短的分支（空白分支长度为 0，必然被选中），
-       用来判断「最坏情况」是否只剩空白。{name...} 先按回退值 / 字面 name 展开，
-       昵称缺失由 confirmPosts 的逐人渲染单独拦截。 */
-    function canRenderBlankSpintax(template) {
-        const raw = String(template || '');
-        if (!raw.trim()) return true;
-        const withoutName = raw.replace(/\{name(?:\|([^}]{0,30}))?\}/g, (_, fallback) =>
-            (fallback !== undefined && String(fallback).trim() ? fallback : 'name'));
-        const shortest = withoutName.replace(/\{([^{}|]+(?:\|[^{}|]+)+)\}/g, (full, body) => {
-            const parts = String(body).split('|');
-            let best = parts[0];
-            for (const part of parts) {
-                if (String(part).trim().length < String(best).trim().length) best = part;
-            }
-            return best;
-        });
-        return !shortest.trim();
+    function canRenderBlankSpintax(template, steamID, profile) {
+        const { text, tokens } = guardPlaceholders(template);
+        const render = part => steamID ? substitutePlaceholders(part, tokens, steamID, profile) : part;
+        const shortest = text.replace(SPINTAX_GROUP, (full, body) =>
+            body.split('|').some(part => !render(part).trim()) ? '' : full);
+        return !render(shortest).trim();
     }
 
-    /* 先用哨兵保护 {name} / {name|回退}，抽完 Spintax 再替换昵称：
-       好友昵称本身含有 {A|B} 时不会被二次当成 Spintax 抽分支。 */
-    function renderCommentForFriend(template, steamID) {
-        const fallbacks = [];
-        const guarded = String(template || '').replace(/\{name(?:\|([^}]{0,30}))?\}/g, (full, fallback) => {
-            fallbacks.push(fallback !== undefined ? String(fallback) : '');
-            return `\u0000FPN${fallbacks.length - 1}\u0000`;
-        });
-        const expanded = resolveSpintax(guarded);
-        if (!fallbacks.length) return expanded;
-        const name = friendNameById(steamID, false);
-        return expanded.replace(/\u0000FPN(\d+)\u0000/g, (full, index) => {
-            if (name) return name;
-            const fallback = fallbacks[Number(index)];
-            return fallback === undefined ? '' : fallback;
-        });
+    // Parse Spintax first, then insert public names and aliases as literal text.
+    function renderCommentForFriend(template, steamID, profile = FriendProfileStore.get(steamID)) {
+        const { text, tokens } = guardPlaceholders(template);
+        return substitutePlaceholders(resolveSpintax(text), tokens, steamID, profile);
     }
 
     function escapeRegExp(s) {
         return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
-    /* 核验用：Spintax 草稿无法预测实际抽到的分支，把 {A|B} 展开成锚定整句的正则，
-       只在「本人 + 整句命中」时确认；分支数或长度超限直接放弃（退回保守时间窗）。 */
-    function buildSpintaxMatcher(template, steamID) {
-        const name = friendNameById(steamID, false);
-        const resolved = String(template || '')
-            .replace(/\{name(?:\|([^}]{0,30}))?\}/g, (full, fallback) => {
-                if (name) return name;
-                return fallback === undefined ? '' : String(fallback);
-            })
-            .replace(/\s+/g, ' ')
-            .trim();
-        if (!resolved || resolved.length > 600) return null;
-        const groups = resolved.match(/\{[^{}|]+(?:\|[^{}|]+)+\}/g);
-        if (!groups || groups.length > 12) return null;
+    /* 核验用：把 Spintax 展开成锚定整句的正则，分支数或长度超限时保持待核实。 */
+    function buildSpintaxMatcher(template, steamID, profile = FriendProfileStore.get(steamID)) {
+        const { text, tokens } = guardPlaceholders(template);
+        const resolve = part => substitutePlaceholders(part, tokens, steamID, profile);
+        if (resolve(text).replace(/\s+/g, ' ').trim().length > 600) return null;
+        const groups = [...text.matchAll(SPINTAX_GROUP)];
+        if (!groups.length || groups.length > 12) return null;
+        // Board text has one space between words and no leading or trailing spaces.
+        // Keep branch-edge whitespace so "Hi{ A| B }there" matches "Hi A there" for the second branch.
+        const literal = part => escapeRegExp(resolve(part)).replace(/\s+/g, '(?:(?<=\\S) (?=\\S)|(?<!\\S)|$)');
         let source = '';
         let cursor = 0;
         for (const group of groups) {
-            const at = resolved.indexOf(group, cursor);
-            if (at < 0) return null;
-            const branches = group.slice(1, -1).split('|')
-                .map(part => part.replace(/\s+/g, ' ').trim())
-                .filter(Boolean);
-            if (!branches.length) return null;
-            source += escapeRegExp(resolved.slice(cursor, at)) +
-                '(?:' + branches.map(escapeRegExp).join('|') + ')';
-            cursor = at + group.length;
+            source += literal(text.slice(cursor, group.index)) +
+                '(?:' + group[1].split('|').map(literal).join('|') + ')';
+            cursor = group.index + group[0].length;
         }
-        source += escapeRegExp(resolved.slice(cursor));
+        source += literal(text.slice(cursor));
         try {
             return new RegExp('^' + source + '$');
         } catch {
@@ -2169,6 +2501,76 @@
             document.getElementById('manage_friends');
     }
 
+    function readProfileConfig() {
+        return {
+            profiles: FriendProfileStore.load(),
+            rules: TagRuleStore.load(),
+            templates: TemplateStore._load()
+        };
+    }
+
+    function refreshCardProfile(el, id, config) {
+        if (!isSteamId64(id)) {
+            el.querySelectorAll('.fp-card-edit-btn, .fp-card-meta').forEach(node => node.remove());
+            return;
+        }
+        let button = el.querySelector('.fp-card-edit-btn');
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'fp-card-edit-btn';
+            button.textContent = '✎';
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+                if (!_posting) openProfileModal(getSteamId(el), button);
+            });
+            const hosts = [el.querySelector('.friend_block_content'), el.querySelector('.friend_block_name')];
+            const host = hosts.find(node => node && !node.closest('a, button')) || el;
+            host.appendChild(button);
+        }
+        button.dataset.fpId = id;
+        button.title = t('profileEdit');
+        button.setAttribute('aria-label', button.title);
+        button.disabled = _posting;
+        const profile = config.profiles[id];
+        let meta = el.querySelector('.fp-card-meta');
+        button.toggleAttribute('data-fp-has-profile', !!profile);
+        if (!profile) {
+            if (meta) meta.remove();
+            return;
+        }
+        button.dataset.fpHasProfile = '1';
+        const parts = [];
+        if (profile.note) {
+            const note = escapeHtml(profile.note);
+            parts.push(`<span class="fp-meta-note" title="${note}">📝 ${note}</span>`);
+        }
+        for (const tag of profile.tags.slice(0, 2)) {
+            parts.push(`<span class="fp-meta-tag">${escapeHtml(tag)}</span>`);
+        }
+        if (profile.tags.length > 2) parts.push(`<span class="fp-meta-tag">+${profile.tags.length - 2}</span>`);
+        const resolved = resolveFriendTemplate(id, '', profile, config);
+        if (resolved.source === 'custom') parts.push(`<span class="fp-meta-custom">${escapeHtml(t('cardCustom'))}</span>`);
+        else if (resolved.source === 'tag') parts.push(`<span class="fp-meta-tag-rule">${escapeHtml(t('cardRule'))}</span>`);
+        if (!meta) {
+            meta = document.createElement('div');
+            meta.className = 'fp-card-meta';
+            meta.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+            });
+            (el.querySelector('.friend_block_content') || el).appendChild(meta);
+        }
+        const markup = parts.join('');
+        if (meta._fpMarkup !== markup) {
+            meta.innerHTML = markup;
+            meta._fpMarkup = markup;
+        }
+    }
+
     function refreshCardBadges(targetCards = null, stores = null) {
         try {
             if (!dataAccount) return;
@@ -2178,9 +2580,11 @@
             const failed = stores?.failed || FailedStore.load();
             const excluded = stores?.excluded || ExcludeStore.load();
             const selected = stores?.selected || (_activeFilter !== 'all' ? Store.load() : null);
+            const config = _posting && _job?.profileConfig ? _job.profileConfig : readProfileConfig();
             for (const el of blocks) {
                 if (!el || !el.isConnected) continue;
                 const id = getSteamId(el);
+                refreshCardProfile(el, id, config);
                 let state = '';
                 let label = '';
                 if (id) {
@@ -2248,6 +2652,9 @@
             const sent = stores?.sent || SentStore.load();
             const failed = stores?.failed || FailedStore.load();
             const excluded = stores?.excluded || ExcludeStore.load();
+            const profiles = _activeTagFilter || _activeSearchQuery
+                ? (_posting && _job?.profileConfig ? _job.profileConfig.profiles : FriendProfileStore.load())
+                : null;
             for (const el of cards) {
                 if (!el || !el.isConnected) continue;
                 const id = getSteamId(el);
@@ -2256,6 +2663,17 @@
                 else if (filter === 'hide_excluded') hidden = excluded.has(id);
                 else if (filter === 'failed') hidden = !failed.has(id);
                 else if (filter === 'pending') hidden = !isPendingRecipient(id, selected, sent, failed, excluded);
+                const profile = profiles?.[id];
+                if (!hidden && _activeTagFilter) {
+                    if (_activeTagFilter === '__has_profile__') hidden = !profile;
+                    else if (_activeTagFilter === '__custom_msg__') hidden = !profile?.customMsg;
+                    else if (_activeTagFilter === '__untagged__') hidden = !!profile?.tags.length;
+                    else hidden = !profile?.tags.includes(_activeTagFilter.replace(/^:/, ''));
+                }
+                if (!hidden && _activeSearchQuery) {
+                    const values = [id, extractCardName(el, false) || NameStore.get(id), profile?.note, profile?.alias, ...(profile?.tags || [])];
+                    hidden = !values.some(value => value?.toLocaleLowerCase().includes(_activeSearchQuery));
+                }
                 el.classList.toggle('fp-filter-hidden', hidden);
             }
         } catch { /* ignore */ } finally {
@@ -2283,8 +2701,14 @@
             el.removeAttribute('data-fp-state');
             el.removeAttribute('data-fp-badge');
             el.classList.remove('fp-filter-hidden');
+            el.querySelectorAll('.fp-card-edit-btn, .fp-card-meta').forEach(node => node.remove());
         });
+        closeProfileModal();
+        clearTimeout(_searchTimer);
+        _searchTimer = null;
         _activeFilter = 'all';
+        _activeTagFilter = '';
+        _activeSearchQuery = '';
     }
 
     function watchSelection() {
@@ -2292,7 +2716,7 @@
 
         const observed = new WeakMap();
         const reapplyFilter = (mutations) => {
-            if (_filteringCards || _activeFilter === 'all') return;
+            if (_filteringCards || (_activeFilter === 'all' && !_activeTagFilter && !_activeSearchQuery)) return;
             const lost = new Set();
             for (const record of mutations) {
                 if (record.type !== 'attributes') continue;
@@ -2328,7 +2752,10 @@
         function attachCards(cards) {
             if (_posting || _restoring || !accountMatches() || !isFriendsPage()) return;
             const fresh = [...cards].filter(el => el.isConnected && getSteamId(el) && observed.get(el) !== getSteamId(el));
-            if (!fresh.length) return;
+            if (!fresh.length) {
+                refreshCardBadges(cards);
+                return;
+            }
             const known = KnownStore.load();
             const selected = Store.load();
             const excluded = ExcludeStore.load();
@@ -2358,7 +2785,7 @@
             if (known.size !== knownBefore) KnownStore.replace(known);
             if (selected.size !== selectedBefore) Store.replace(selected);
             NameStore.putMany(namePairs);
-            refreshCardBadges(fresh);
+            refreshCardBadges(cards);
             if (visualChange) notifySteamSelectionChanged();
             if (visualChange || selected.size !== selectedBefore) updateCounter();
         }
@@ -2369,19 +2796,24 @@
                 const cards = new Set();
                 for (const record of mutations) {
                     if (record.type === 'attributes' && record.target.matches('.friend_block_v2')) cards.add(record.target);
+                    if ([...record.removedNodes].some(node => node.matches?.('.fp-card-edit-btn, .fp-card-meta'))) {
+                        const card = record.target.closest('.friend_block_v2');
+                        if (card) cards.add(card);
+                    }
                     for (const node of record.addedNodes) {
                         if (node.nodeType !== 1) continue;
                         if (node.matches('.friend_block_v2')) cards.add(node);
+                        if (node.matches('.friend_block_content, .friend_block_name')) {
+                            const card = node.closest('.friend_block_v2');
+                            if (card) cards.add(card);
+                        }
                         node.querySelectorAll('.friend_block_v2').forEach(el => cards.add(el));
                     }
                 }
                 if (!cards.size) return;
                 if (_posting || _restoring) {
-                    // 发送/恢复期间新插入的卡片只同步筛选显示，绝不写 Store / KnownStore。
-                    if (_activeFilter !== 'all') {
-                        const inserted = [...cards].filter(el => el.isConnected && el.matches('.friend_block_v2[data-steamid]'));
-                        if (inserted.length) applyCardFilter(inserted);
-                    }
+                    // Refresh decoration without writing selection or known-friend state.
+                    refreshCardBadges(cards);
                     return;
                 }
                 attachCards(cards);
@@ -2626,6 +3058,178 @@
 .friend_block_v2.fp-filter-hidden {
     display: none !important;
 }
+.friend_block_v2:has(.fp-card-edit-btn) {
+    position: relative;
+}
+.friend_block_v2:has(.fp-card-meta:not(:empty)) {
+    padding-bottom: 20px;
+}
+.fp-card-edit-btn {
+    position: absolute;
+    bottom: 4px;
+    right: 6px;
+    z-index: 4;
+    width: 22px;
+    height: 20px;
+    padding: 0;
+}
+.fp-card-edit-btn,
+.fp-rule-pill button,
+#fp_profile_modal button {
+    background: #23394c;
+    color: #c6d4df;
+    border: 1px solid #45647c;
+    border-radius: 3px;
+    cursor: pointer;
+}
+.fp-card-edit-btn[data-fp-has-profile] {
+    color: #9fd8ff;
+    border-color: #66c0f4;
+}
+.fp-card-edit-btn:disabled,
+.fp-rule-pill button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+.fp-card-meta {
+    position: absolute;
+    bottom: 5px;
+    left: 55px;
+    right: 34px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    line-height: 16px;
+    font-size: 10px;
+}
+.fp-card-meta:empty {
+    display: none;
+}
+.fp-card-meta span,
+.fp-source-pill {
+    border-radius: 4px;
+    background: #344451;
+    color: #d1dbe2;
+    padding: 0 4px;
+}
+.fp-card-meta span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.fp-card-meta :is(.fp-meta-tag, .fp-meta-tag-rule),
+.fp-source-tag {
+    background: #254564;
+    color: #bae2ff;
+}
+.fp-card-meta .fp-meta-custom,
+.fp-source-custom {
+    background: #1e4941;
+    color: #a5f0d3;
+}
+.fp-source-missing,
+.fp-rule-warning {
+    background: #582d32;
+    color: #ffd1d1;
+}
+.fp-source-pill {
+    display: inline-block;
+    overflow-wrap: anywhere;
+}
+#fp_tag_filter,
+#fp_rule_tag,
+#fp_rule_tpl {
+    max-width: min(200px, 100%);
+}
+#fp_search_input {
+    width: min(225px, 100%);
+}
+#fp_rule_list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+}
+.fp-rule-pill {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px 5px;
+    background: #192a39;
+    border-radius: 4px;
+    overflow-wrap: anywhere;
+}
+#fp_profile_modal {
+    position: fixed;
+    inset: 0;
+    z-index: 10001;
+    display: grid;
+    place-items: center;
+    padding: 14px;
+    background: rgba(3, 10, 17, .78);
+    color: #c6d4df;
+    font: 13px/1.45 Arial, sans-serif;
+}
+#fp_profile_modal .fp-profile-dialog {
+    width: min(520px, 100%);
+    max-height: calc(100vh - 28px);
+    overflow: auto;
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    padding: 16px;
+    background: #172534;
+    border: 1px solid #486880;
+    border-radius: 6px;
+    box-shadow: 0 14px 55px #000a;
+}
+#fp_pm_title {
+    margin: 0 0 4px;
+    font-size: 16px;
+    color: #b9e4ff;
+    overflow-wrap: anywhere;
+}
+#fp_profile_modal :is(input, textarea, select) {
+    padding: 5px 7px;
+    min-width: 0;
+    background: #0f1a25;
+    color: #e0ebf3;
+    border: 1px solid #45647c;
+    border-radius: 3px;
+}
+#fp_profile_modal textarea {
+    resize: vertical;
+}
+#fp_profile_modal #fp_pm_tags {
+    resize: none;
+}
+#fp_profile_modal button {
+    padding: 4px 9px;
+}
+#fp_profile_modal button[aria-pressed="true"],
+#fp_profile_modal #fp_pm_save {
+    background: #275b74;
+    color: white;
+}
+#fp_profile_modal .fp-pm-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+#fp_pm_preview {
+    padding: 7px;
+    background: #0f1a25;
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+}
+.fp-outgoing-preview {
+    color: #9cda51;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
         `;
         (document.head || document.documentElement).appendChild(style);
     }
@@ -2644,6 +3248,300 @@
             }
             return handler.apply(this, arguments);
         };
+    }
+
+    function writeProfileSettings(action) {
+        const account = dataAccount;
+        if (_posting || !accountMatches() || !isFriendsPage()) return;
+        // The template library is shared across accounts, so use one lock for config writes.
+        return browserLock('fp:profile-config', held => {
+            if (_posting || account !== dataAccount || !accountMatches() || !isFriendsPage()) {
+                return alert(t('alertImportContextChanged'));
+            }
+            if (!held) return alert(t('alertOtherTabBusy'));
+            return action();
+        }).catch(() => alert(t('alertProfileStorage')));
+    }
+
+    const TAG_FILTER_OPTIONS = [
+        ['', 'tagFilterAll'],
+        ['__has_profile__', 'tagFilterProfile'],
+        ['__custom_msg__', 'tagFilterCustom'],
+        ['__untagged__', 'tagFilterUntagged']
+    ];
+
+    function optionHtml(value, label) {
+        return `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+    }
+
+    function setOptions($select, options, value = $select.val()) {
+        $select.html(options.map(([key, label]) => optionHtml(key, label)).join(''));
+        $select.val(options.some(([key]) => key === value) ? value : '');
+    }
+
+    function refreshTagFilter(tags) {
+        const tagOptions = tags.map(({ tag, count }) => {
+            const escapeValue = tag.startsWith(':') || TAG_FILTER_OPTIONS.some(([key]) => key === tag);
+            return [escapeValue ? ':' + tag : tag, `${tag} (${count})`];
+        });
+        setOptions($('#fp_tag_filter'), [
+            ...TAG_FILTER_OPTIONS.map(([key, label]) => [key, t(label)]), ...tagOptions
+        ], _activeTagFilter);
+        _activeTagFilter = $('#fp_tag_filter').val() || '';
+    }
+
+    function templateOptions() {
+        return [['', t('tplDefaultOpt')], ...TemplateStore.names().map(name => [name, name])];
+    }
+
+    function refreshTagRules(tags) {
+        const rules = TagRuleStore.list();
+        const ruleTags = [...new Set([...tags.map(({ tag }) => tag), ...rules.map(({ tag }) => tag)])];
+        setOptions($('#fp_rule_tag'), [['', t('ruleSelectTag')], ...ruleTags.map(tag => [tag, tag])]);
+        setOptions($('#fp_rule_tpl'), templateOptions());
+        $('#fp_rule_list').html(rules.map(({ tag, template, missing }, index) => {
+            const button = (className, label, icon, more = '') =>
+                `<button type="button" class="${className}" title="${escapeHtml(t(label))}" aria-label="${escapeHtml(t(label))}"${more}>${icon}</button>`;
+            return `<div class="fp-rule-pill" data-fp-tag="${escapeHtml(tag)}">
+                <span>${index + 1}. ${escapeHtml(tag)} → ${escapeHtml(template)}</span>
+                ${missing ? `<span class="fp-rule-warning">${escapeHtml(t('ruleMissing'))}</span>` : ''}
+                ${button('fp-rule-move', 'ruleMoveUp', '↑', ' data-delta="-1"' + (index === 0 ? ' data-boundary disabled' : ''))}
+                ${button('fp-rule-move', 'ruleMoveDown', '↓', ' data-delta="1"' + (index === rules.length - 1 ? ' data-boundary disabled' : ''))}
+                ${button('fp-rule-del', 'ruleUnbind', '×')}
+            </div>`;
+        }).join(''));
+    }
+
+    function sourcePill(resolved) {
+        const labels = { custom: 'sourceCustom', tag: 'sourceTag', global: 'sourceGlobal', missing: 'sourceMissing' };
+        const label = t(labels[resolved.source], { tag: resolved.tag, template: resolved.templateName });
+        return `<span class="fp-source-pill fp-source-${resolved.source}">${escapeHtml(label)}</span>`;
+    }
+
+    function readProfileModal() {
+        return {
+            note: $('#fp_pm_note').val(),
+            alias: $('#fp_pm_alias').val(),
+            tags: parseProfileTags($('#fp_pm_tags').val()),
+            customMsg: $('#fp_pm_custom_msg').val()
+        };
+    }
+
+    function refreshProfileModalPreview() {
+        const $modal = $('#fp_profile_modal');
+        if (!$modal.length) return;
+        const id = $modal.attr('data-fp-id');
+        const profile = sanitizeFriendProfile(readProfileModal());
+        $modal.find('.fp-pm-tag-chip').each(function () {
+            this.setAttribute('aria-pressed', String(!!profile?.tags.includes(this.dataset.tag)));
+        });
+        const resolved = resolveFriendTemplate(id, $('#fp_textarea').val(), profile);
+        $('#fp_pm_preview').html(sourcePill(resolved) + '<div class="fp-outgoing-preview"></div>')
+            .find('.fp-outgoing-preview').text(renderCommentForFriend(resolved.template, id, profile));
+    }
+
+    function refreshProfileModalOptions(tags) {
+        if (!$('#fp_profile_modal').length) return;
+        setOptions($('#fp_pm_copy_tpl'), templateOptions());
+        $('#fp_pm_tag_chips').html(tags.map(({ tag }) =>
+            `<button type="button" class="fp-pm-tag-chip" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`).join(''));
+        refreshProfileModalPreview();
+    }
+
+    function refreshProfileUI() {
+        const tags = FriendProfileStore.allTags();
+        refreshTagFilter(tags);
+        refreshTagRules(tags);
+        refreshCardBadges();
+        refreshProfileModalOptions(tags);
+        refreshPreviewIfOpen();
+    }
+
+    function closeProfileModal() {
+        const modal = document.getElementById('fp_profile_modal');
+        if (!modal) return;
+        modal.remove();
+        if (modal._fpTrigger?.isConnected) modal._fpTrigger.focus();
+    }
+
+    function openProfileModal(id, trigger) {
+        if (_posting || !accountMatches() || !isFriendsPage() || !isSteamId64(id)) return;
+        closeProfileModal();
+        const $modal = $(`
+            <div id="fp_profile_modal" data-fp-id="${escapeHtml(id)}">
+                <section class="fp-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="fp_pm_title">
+                    <h2 id="fp_pm_title">${escapeHtml(friendDisplayText(id))}</h2>
+                    <label for="fp_pm_note">${escapeHtml(t('profileNote'))}</label>
+                    <input id="fp_pm_note" type="text" maxlength="120" autocomplete="off">
+                    <label for="fp_pm_alias">${escapeHtml(t('profileAlias'))}</label>
+                    <input id="fp_pm_alias" type="text" maxlength="32" autocomplete="off">
+                    <label for="fp_pm_tags">${escapeHtml(t('profileTags'))}</label>
+                    <textarea id="fp_pm_tags" rows="1" autocomplete="off"></textarea>
+                    <div id="fp_pm_tag_chips" class="fp-pm-row"></div>
+                    <div class="fp-pm-row">
+                        <select id="fp_pm_copy_tpl" aria-label="${escapeHtml(t('profileCopyTemplate'))}"></select>
+                        <button id="fp_pm_copy_tpl_btn" type="button">${escapeHtml(t('profileCopyTemplate'))}</button>
+                    </div>
+                    <label for="fp_pm_custom_msg">${escapeHtml(t('profileCustom'))}</label>
+                    <textarea id="fp_pm_custom_msg" rows="3" maxlength="${COMMENT_MAX_LEN}"></textarea>
+                    <div>${escapeHtml(t('profilePreview'))}</div>
+                    <div id="fp_pm_preview"></div>
+                    <div class="fp-pm-row">
+                        <button id="fp_pm_save" type="button">${escapeHtml(t('profileSave'))}</button>
+                        <button id="fp_pm_clear" type="button">${escapeHtml(t('profileClear'))}</button>
+                        <button id="fp_pm_cancel" type="button">${escapeHtml(t('profileCancel'))}</button>
+                    </div>
+                </section>
+            </div>`).appendTo(document.body);
+        $modal[0]._fpTrigger = trigger;
+        const profile = FriendProfileStore.get(id);
+        $('#fp_pm_note').val(profile?.note || '');
+        $('#fp_pm_alias').val(profile?.alias || '');
+        $('#fp_pm_tags').val(profile?.tags.join(', ') || '');
+        $('#fp_pm_custom_msg').val(profile?.customMsg || '');
+        refreshProfileModalOptions(FriendProfileStore.allTags());
+        $modal.on('click', function (e) {
+            if (e.target === this) closeProfileModal();
+        }).on('keydown', function (e) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                closeProfileModal();
+            }
+            if (e.key !== 'Tab') return;
+            const first = this.querySelector('#fp_pm_note');
+            const last = this.querySelector('#fp_pm_cancel');
+            if ((e.shiftKey && e.target === first) || (!e.shiftKey && e.target === last)) {
+                e.preventDefault();
+                (e.shiftKey ? last : first).focus();
+            }
+        });
+        $modal.on('input', 'input, textarea', refreshProfileModalPreview);
+        $modal.on('click', '.fp-pm-tag-chip', function () {
+            const tags = sanitizeFriendProfile(readProfileModal())?.tags || [];
+            const tag = this.dataset.tag;
+            const next = tags.includes(tag) ? tags.filter(value => value !== tag) : [...tags, tag].slice(0, 8);
+            $('#fp_pm_tags').val(next.join(', '));
+            refreshProfileModalPreview();
+        });
+        $('#fp_pm_copy_tpl_btn').on('click', () => {
+            const template = TemplateStore.get($('#fp_pm_copy_tpl').val());
+            if (template === null) return;
+            $('#fp_pm_custom_msg').val(template.slice(0, COMMENT_MAX_LEN));
+            refreshProfileModalPreview();
+        });
+        $('#fp_pm_cancel').on('click', closeProfileModal);
+        $('#fp_pm_save, #fp_pm_clear').on('click', whenIdle(function () {
+            const clear = this.id === 'fp_pm_clear';
+            const data = readProfileModal();
+            return writeProfileSettings(() => {
+                if (!$modal[0].isConnected) return;
+                if (clear) FriendProfileStore.remove(id);
+                else FriendProfileStore.put(id, data);
+                closeProfileModal();
+                refreshProfileUI();
+                appendLog(t(clear ? 'logProfileCleared' : 'logProfileSaved'));
+            });
+        }));
+        $('#fp_pm_note')[0].focus();
+    }
+
+    function exportProfileBackup() {
+        if (!accountMatches() || !isFriendsPage()) return;
+        const backup = {
+            kind: PROFILE_BACKUP_KIND,
+            version: 1,
+            account: dataAccount,
+            exportedAt: new Date().toISOString(),
+            profiles: FriendProfileStore.exportAll(),
+            tagRules: TagRuleStore.exportAll(),
+            templates: TemplateStore._load()
+        };
+        downloadTextFile(`steam-friends-profiles-${dataAccount}-${stampForFile()}.json`, JSON.stringify(backup, null, 2));
+    }
+
+    function mergeProfileBackup(data, account) {
+        const profileImport = FriendProfileStore.prepareImport(data.profiles);
+        const rules = TagRuleStore._normalize(data.tagRules);
+        const templates = TemplateStore._load();
+        const additions = Object.create(null);
+        for (const key of Object.keys(data.templates || {})) {
+            const name = sanitizeRuleTemplate(key);
+            const template = TemplateStore.textFrom(data.templates, key);
+            if (!name || !template || Object.hasOwn(templates, name) || Object.hasOwn(additions, name)) continue;
+            const text = template.length > IMPORTED_TEMPLATE_MAX_LEN
+                ? template.slice(0, IMPORTED_TEMPLATE_MAX_LEN).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+                : template;
+            if (text.trim()) additions[name] = { text, updatedAt: Date.now() };
+        }
+        const counts = {
+            profiles: profileImport.imported,
+            rules: rules.order.length,
+            templates: Object.keys(additions).length
+        };
+        const sourceAccount = typeof data.account === 'string' && data.account ? data.account : '—';
+        if (sourceAccount !== account && !confirm(t('confirmProfileAccount', { from: sourceAccount, to: account }))) return;
+        if (!confirm(t('confirmProfileImport', counts))) return;
+        if (_posting || account !== dataAccount || !accountMatches() || !isFriendsPage()) {
+            return alert(t('alertImportContextChanged'));
+        }
+        const originals = [scoped(profilesKey), scoped(tagRulesKey), templatesKey]
+            .map(key => [key, localStorage.getItem(key)]);
+        let ruleResult;
+        try {
+            FriendProfileStore._save(profileImport.profiles);
+            ruleResult = TagRuleStore.importData(data.tagRules, 'merge');
+            if (counts.templates) localStorage.setItem(templatesKey, JSON.stringify({ ...templates, ...additions }));
+        } catch (err) {
+            // Restore earlier keys if a later write runs out of space.
+            for (const [key, raw] of originals.reverse()) {
+                try {
+                    if (localStorage.getItem(key) === raw) continue;
+                    if (raw === null) localStorage.removeItem(key);
+                    else localStorage.setItem(key, raw);
+                } catch { /* Further storage failure is reported by the caller. */ }
+            }
+            FriendProfileStore.resetMem();
+            TagRuleStore.resetMem();
+            throw err;
+        }
+        refreshTemplateSelect();
+        refreshProfileUI();
+        appendLog(t('logProfileImported', {
+            ...counts, skipped: profileImport.skipped + ruleResult.skipped
+        }));
+    }
+
+    function onProfileImportFileChange(e) {
+        const input = e.target;
+        const file = input.files?.[0];
+        if (!file || _posting) return;
+        if (file.size > PROFILE_BACKUP_MAX_BYTES) {
+            input.value = '';
+            return alert(t('alertProfileImportTooLarge'));
+        }
+        const account = dataAccount;
+        const reader = new FileReader();
+        reader.onload = () => {
+            input.value = '';
+            if (_posting || account !== dataAccount || !accountMatches() || !isFriendsPage()) {
+                return alert(t('alertImportContextChanged'));
+            }
+            const data = readConfigObject(String(reader.result || ''));
+            if (!plainObject(data) || data.kind !== PROFILE_BACKUP_KIND ||
+                (data.version !== undefined && data.version !== 1) ||
+                !plainObject(data.profiles) || !plainObject(data.tagRules) ||
+                !Array.isArray(data.tagRules.order) || !plainObject(data.tagRules.bindings) ||
+                (data.templates !== undefined && !plainObject(data.templates))) {
+                return alert(t('alertInvalidProfileBackup'));
+            }
+            writeProfileSettings(() => mergeProfileBackup(data, account));
+        };
+        reader.onerror = () => {
+            input.value = '';
+            alert(t('alertFileReadFailed'));
+        };
+        reader.readAsText(file, 'UTF-8');
     }
 
     function setPanelCollapsed(next, persist = true) {
@@ -2703,6 +3601,7 @@
     }
 
     function renderPreviewBox() {
+        if (_posting) return;
         const $box = $('#fp_preview_box');
         if (!$box.length) return;
         const msg = ($('#fp_textarea').val() || '').trim();
@@ -2711,6 +3610,8 @@
             $box.html(`<div style="color:#8f98a0;">${escapeHtml(t('previewEmpty'))}</div>`);
             return;
         }
+        const config = readProfileConfig();
+        const resolved = plan.ids.map(id => resolveFriendTemplate(id, msg, config.profiles[id] || null, config));
         const shown = plan.ids.slice(0, PREVIEW_LIMIT);
         const missing = shown.filter(id => !friendNameById(id, false)).length;
         const parts = [];
@@ -2718,21 +3619,34 @@
         if (missing > 0) header += escapeHtml(t('previewMissingNames', { n: missing }));
         header += '</div>';
         parts.push(header);
-        if (!msg) {
+        if (resolved.every(row => row.source === 'missing')) {
             parts.push(`<div style="color:#8f98a0;">${escapeHtml(t('alertNoMessage'))}</div>`);
-        } else {
-            for (const id of shown) {
-                const rendered = renderCommentForFriend(msg, id);
-                const fallback = friendNameById(id, false)
-                    ? ''
-                    : ` <span style="color:#f0ad4e;">${escapeHtml(t('previewFallbackTag'))}</span>`;
-                const snippet = rendered.length > 200 ? `${rendered.slice(0, 200)}…` : rendered;
-                parts.push(`<div style="margin-top:4px;">${idLink(id)}${fallback}` +
-                    `<div style="color:#8ed621;white-space:pre-wrap;word-break:break-word;">${escapeHtml(snippet)}</div></div>`);
+        }
+        const showSources = resolved.some(row => row.source !== 'global' || hasAliasPlaceholder(row.template));
+        for (const [index, id] of shown.entries()) {
+            const row = resolved[index];
+            const profile = config.profiles[id] || null;
+            const rendered = renderCommentForFriend(row.template, id, profile);
+            const fallback = row.template && !friendNameById(id, false)
+                ? ` <span style="color:#f0ad4e;">${escapeHtml(t('previewFallbackTag'))}</span>`
+                : '';
+            const snippet = rendered.length > 200 ? `${rendered.slice(0, 200)}…` : rendered;
+            const source = showSources ? ' ' + sourcePill(row) : '';
+            let noteHint = '';
+            if (profile?.note) {
+                const chars = [...profile.note];
+                const note = chars.length > 60 ? `${chars.slice(0, 60).join('').trimEnd()}…` : profile.note;
+                noteHint = `<span class="fp-preview-note" style="color:#8f98a0;font-size:11px;margin-left:6px;">` +
+                    `${escapeHtml(t('previewPrivateNote', { note }))}</span>`;
             }
+            const preview = row.template ? `<div class="fp-outgoing-preview">${escapeHtml(snippet)}</div>` : '';
+            parts.push(`<div style="margin-top:4px;">${idLink(id)}${fallback}${source}${noteHint}${preview}</div>`);
+        }
+        const shownMessages = resolved.slice(0, shown.length);
+        if (shownMessages.some(({ template }) => template)) {
             parts.push(`<div style="color:#8f98a0;font-size:11px;margin-top:6px;">${escapeHtml(t('previewNote'))}</div>`);
         }
-        if (hasSpintax(msg)) {
+        if (shownMessages.some(({ template }) => hasSpintax(template))) {
             parts.push(`<button id="fp_preview_reroll" type="button" class="btn_darkblue_white_innerfade btn_medium" style="margin-top:6px;">` +
                 `<span>${escapeHtml(t('previewReroll'))}</span></button>`);
         }
@@ -2741,6 +3655,7 @@
 
     function injectUI() {
         ensureStyles();
+        closeProfileModal();
         const hadTextarea = $('#fp_textarea').length > 0;
         const prevMsg = hadTextarea ? $('#fp_textarea').val() : undefined;
         const prevLog = $('#fp_status').html();
@@ -2765,13 +3680,14 @@
         const storedLimit = Number(prefs.batchLimit);
         const currentLimit = BATCH_LIMIT_VALUES.includes(storedLimit) ? storedLimit : 0;
 
+        const activePreview = _posting && prevPreviewVisible ? $('#fp_preview_box').contents().detach() : null;
         $('#fp_poster_gui').remove();
 
         const gui = `
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.3.0</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.4.0</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -2798,6 +3714,7 @@
                     <button id="fp_tpl_save" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('tplSaveBtn'))}</span></button>
                     <button id="fp_tpl_del" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('tplDelBtn'))}</span></button>
                     <button id="fp_insert_name" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('insertNameTitle'))}"><span>${escapeHtml(t('insertNameBtn'))}</span></button>
+                    <button id="fp_insert_alias" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('insertAliasTitle'))}"><span>${escapeHtml(t('insertAliasBtn'))}</span></button>
                     <button id="fp_clear_msg" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('clearMsgBtn'))}</span></button>
                     <button id="fp_preview_btn" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('previewTitle'))}"><span>${escapeHtml(t('previewBtn'))}</span></button>
                 </div>
@@ -2890,6 +3807,8 @@
                 ${CARD_FILTERS.map((f) =>
                     `<button type="button" class="fp-filter-btn${_activeFilter === f ? ' is-active' : ''}" data-filter="${f}" title="${escapeHtml(t('filterTitle'))}">${escapeHtml(filterLabelText(f))}</button>`
                 ).join('')}
+                <select id="fp_tag_filter" class="fp-select" aria-label="${escapeHtml(t('tagFilterAll'))}"></select>
+                <input id="fp_search_input" type="search" class="fp-input" placeholder="${escapeHtml(t('searchFriends'))}" aria-label="${escapeHtml(t('searchFriends'))}">
             </div>
             <details id="fp_drawer_advanced" class="fp-drawer"${advOpen ? ' open' : ''}>
                 <summary>${escapeHtml(t('drawerAdvancedSummary'))}</summary>
@@ -2916,6 +3835,20 @@
                         <label class="fp-check-label" title="${escapeHtml(t('autoSelectOpenTitle'))}">
                             <input id="fp_auto_select_open" type="checkbox"${prefs.autoSelectOnOpen ? ' checked' : ''}>${escapeHtml(t('autoSelectOpenLabel'))}
                         </label>
+                    </div>
+                    <div id="fp_tag_rules_row" class="fp-row">
+                        <span>${escapeHtml(t('tagRuleLabel'))}</span>
+                        <select id="fp_rule_tag" class="fp-select" aria-label="${escapeHtml(t('ruleSelectTag'))}"></select>
+                        <select id="fp_rule_tpl" class="fp-select" aria-label="${escapeHtml(t('tplDefaultOpt'))}"></select>
+                        <button id="fp_rule_bind" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('ruleBind'))}</span></button>
+                        <button id="fp_rule_unbind" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('ruleUnbind'))}</span></button>
+                        <div id="fp_rule_list"></div>
+                    </div>
+                    <div id="fp_profile_backup_row" class="fp-row">
+                        <span>${escapeHtml(t('profileBackup'))}</span>
+                        <button id="fp_export_profiles" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('profileExport'))}</span></button>
+                        <button id="fp_import_profiles" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('profileImport'))}</span></button>
+                        <input id="fp_import_profiles_file" type="file" accept="application/json,.json" style="display:none">
                     </div>
                 </div>
             </details>
@@ -2957,6 +3890,10 @@
         if (prevTplName) $('#fp_tpl_name').val(prevTplName);
         refreshSchemeSelect(prevSchemeName || SchemeStore.current());
         refreshTemplateSelect(prevTplName || '');
+        const tags = FriendProfileStore.allTags();
+        refreshTagFilter(tags);
+        refreshTagRules(tags);
+        $('#fp_search_input').val(_activeSearchQuery);
 
         $('#fp_lang_select').on('change', function () {
             if (_posting) {
@@ -2974,6 +3911,7 @@
             scheduleSaveDraft(this.value);
             updateCharCount();
             refreshPreviewIfOpen();
+            refreshProfileModalPreview();
         }).on('blur', () => {
             flushDraft();
         }).on('focus', () => {
@@ -2996,10 +3934,14 @@
             updateCharCount();
             refreshPreviewIfOpen();
         });
-        $('#fp_tpl_save').on('click', whenIdle(saveTemplate));
-        $('#fp_tpl_del').on('click', whenIdle(deleteTemplate));
+        $('#fp_tpl_save').on('click', whenIdle(() => writeProfileSettings(saveTemplate)));
+        $('#fp_tpl_del').on('click', whenIdle(() => writeProfileSettings(deleteTemplate)));
         $('#fp_insert_name').on('click', whenIdle(() => {
             insertAtCursor(document.getElementById('fp_textarea'), t('nameSnippet'));
+            refreshPreviewIfOpen();
+        }));
+        $('#fp_insert_alias').on('click', whenIdle(() => {
+            insertAtCursor(document.getElementById('fp_textarea'), t('aliasSnippet'));
             refreshPreviewIfOpen();
         }));
         $('#fp_clear_msg').on('click', whenIdle(() => {
@@ -3062,6 +4004,45 @@
             e.preventDefault();
             setActiveFilter($(this).attr('data-filter'));
         });
+        $('#fp_tag_filter').on('change', function () {
+            _activeTagFilter = this.value;
+            applyCardFilter();
+        });
+        $('#fp_search_input').on('input search', function () {
+            clearTimeout(_searchTimer);
+            const value = this.value;
+            _searchTimer = setTimeout(() => {
+                _searchTimer = null;
+                _activeSearchQuery = value.trim().toLocaleLowerCase();
+                applyCardFilter();
+            }, 120);
+        });
+        $('#fp_rule_bind').on('click', whenIdle(() => {
+            const tag = $('#fp_rule_tag').val();
+            const template = $('#fp_rule_tpl').val();
+            if (!tag || !template) return alert(t('alertProfileInvalid'));
+            return writeProfileSettings(() => {
+                TagRuleStore.bind(tag, template);
+                refreshProfileUI();
+            });
+        }));
+        $('#fp_rule_unbind').on('click', whenIdle(() => {
+            const tag = $('#fp_rule_tag').val();
+            if (!tag) return;
+            return writeProfileSettings(() => {
+                TagRuleStore.unbind(tag);
+                refreshProfileUI();
+            });
+        }));
+        $('#fp_rule_list').on('click', '.fp-rule-move, .fp-rule-del', whenIdle(function () {
+            const tag = this.closest('.fp-rule-pill').dataset.fpTag;
+            const delta = Number(this.dataset.delta);
+            return writeProfileSettings(() => {
+                if (delta) TagRuleStore.move(tag, delta);
+                else TagRuleStore.unbind(tag);
+                refreshProfileUI();
+            });
+        }));
         $('#fp_preview_btn').on('click', whenIdle(function (e) {
             e.preventDefault();
             const $box = $('#fp_preview_box');
@@ -3082,6 +4063,13 @@
         $('#fp_export_failed').on('click', () => readProgress(exportFailedRecords));
         $('#fp_import_failed').on('click', whenIdle(pickFailedImportFile));
         $('#fp_import_failed_file').on('change', whenIdle(onFailedImportFileChange));
+        $('#fp_export_profiles').on('click', exportProfileBackup);
+        $('#fp_import_profiles').on('click', whenIdle(() => {
+            const input = document.getElementById('fp_import_profiles_file');
+            input.value = '';
+            input.click();
+        }));
+        $('#fp_import_profiles_file').on('change', whenIdle(onProfileImportFileChange));
         $('#fp_purge_not_allowed').on('click', whenIdle(() => purgeNotAllowedFailed(), true));
         $('#fp_select_all').on('click', whenIdle(() => applyDefaultAll(true)));
         $('#fp_invert_sel').on('click', whenIdle(invertVisibleSelection));
@@ -3162,7 +4150,8 @@
         }));
         updateCounter();
         if (prevPreviewVisible) {
-            renderPreviewBox();
+            if (activePreview) $('#fp_preview_box').append(activePreview);
+            else renderPreviewBox();
             $('#fp_preview_box').show();
         }
     }
@@ -3691,10 +4680,14 @@
             '#fp_save_sel, #fp_clear_sel, #fp_import_failed, #fp_purge_not_allowed, ' +
             '#fp_scheme_select, #fp_scheme_name, #fp_scheme_save, #fp_scheme_load, #fp_scheme_exclude, #fp_scheme_del, ' +
             '#fp_save_exclude, #fp_clear_exclude, ' +
-            '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_clear_msg, #fp_preview_btn, ' +
+            '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_insert_alias, #fp_clear_msg, #fp_preview_btn, ' +
+            '#fp_rule_tag, #fp_rule_tpl, #fp_rule_bind, #fp_rule_unbind, #fp_import_profiles, ' +
+            '.fp-rule-move:not([data-boundary]), .fp-rule-del, ' +
             '#fp_batch_limit, #fp_notify, #fp_board_check, ' +
             '#fp_jitter, #fp_auto_cooldown, #fp_auto_select_open'
         ).prop('disabled', on);
+        $('.fp-card-edit-btn').prop('disabled', on);
+        if (on) closeProfileModal();
         if (on && job) renderJobProgress(job);
     }
 
@@ -3852,6 +4845,9 @@
             clearCardBadges();
             _activeFilter = 'all';
             NameStore.resetMem();
+            FriendProfileStore.resetMem();
+            TagRuleStore.resetMem();
+            _profileRefreshPending = false;
             _lastJobSummary = null;
             restoreDocumentTitle();
             _activeContainer = null;
@@ -3865,6 +4861,8 @@
         function activate(owner) {
             accountSuffix = owner === account ? '' : ':' + account;
             NameStore.resetMem();
+            FriendProfileStore.resetMem();
+            TagRuleStore.resetMem();
             try {
                 _manualSel = sessionStorage.getItem(scoped(MANUAL_KEY)) === '1' ||
                     (localStorage.getItem(scoped('fp_keep_empty')) === '1' && !Store.size());
@@ -3971,6 +4969,13 @@
         _posting = false;
         job.release();
         setPostingUI(false);
+        if (_profileRefreshPending) {
+            _profileRefreshPending = false;
+            if (!job.unloading && accountMatches() && isFriendsPage()) {
+                refreshTemplateSelect();
+                refreshProfileUI();
+            }
+        }
         const remain = job.ids.length - job.index;
         const stats = t('jobStats', {
             success: job.success,
@@ -4053,6 +5058,7 @@
                 }
             }
             scanSelection?.();
+            if (!job.unloading && !needPostJobLangSync) refreshPreviewIfOpen();
         }
     }
 
@@ -4189,13 +5195,13 @@
         }
     }
 
-    function queuePosts(kind, plan, message) {
+    function queuePosts(kind, plan, message, profileConfig) {
         if (_posting || !plan.ids.length) return;
         cancelRestore();
         let release;
         const finished = new Promise(resolve => { release = resolve; });
         const job = {
-            kind, ids: plan.ids, uncertainIds: plan.uncertainIds, index: 0,
+            kind, ids: plan.ids, uncertainIds: plan.uncertainIds, index: 0, profileConfig,
             account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
             consecutiveBoardErr: 0,
             inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
@@ -4450,7 +5456,9 @@
                 }
                 // 逐人渲染后再写 fp_inflight：Spintax 空白分支 / 缺失昵称导致的空留言直接跳过，
                 // 绝不用空白内容占用跨标签锁或发出请求。
-                const renderedComment = renderCommentForFriend(message, id);
+                const profile = profileConfig.profiles[id] || null;
+                const resolved = resolveFriendTemplate(id, message, profile, profileConfig);
+                const renderedComment = resolved.template ? renderCommentForFriend(resolved.template, id, profile) : '';
                 if (!renderedComment || !renderedComment.trim()) {
                     job.skipped++;
                     appendLog(`${idLink(id)} ⏭️ ${t('logSkipEmptyRendered')}`);
@@ -4482,7 +5490,7 @@
         let release;
         const finished = new Promise(resolve => { release = resolve; });
         const job = {
-            kind: 'verify', ids, uncertainIds: new Set(), index: 0,
+            kind: 'verify', ids, uncertainIds: new Set(), index: 0, profileConfig: readProfileConfig(),
             account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
             consecutiveBoardErr: 0,
             inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
@@ -4495,12 +5503,8 @@
         _job = job;
         _posting = true;
         setPostingUI(true, 'verify', job);
-        // 草稿可含 {name}（按好友渲染后精确比对）；Spintax 用锚定整句的分支正则比对；
-        // 两者都不成立时才退回「最近 2 小时内本人留言」的时间窗兜底。
+        // 按好友解析话术；只有没有可用话术时才按最近 2 小时内的本人留言兜底。
         const draft = ($('#fp_textarea').val() || '').trim();
-        const normalizedDraft = draft.replace(/\s+/g, ' ');
-        const spintaxDraft = hasSpintax(draft);
-        const canMatchDraft = !!normalizedDraft && !spintaxDraft;
 
         function dispatchNextVerify() {
             if (_job !== job) return;
@@ -4552,23 +5556,24 @@
                 job.consecutiveBoardErr = 0;
                 // 读板成功即视为限频已解除：429 → ok → 429 会重新开始冷却，而不是直接中止。
                 job.consecutiveRate = 0;
-                const expectedText = canMatchDraft
-                    ? renderCommentForFriend(draft, id).replace(/\s+/g, ' ').trim()
+                const profile = job.profileConfig.profiles[id] || null;
+                const targetTpl = resolveFriendTemplate(id, draft, profile, job.profileConfig).template.trim();
+                const spintax = hasSpintax(targetTpl);
+                const expectedText = targetTpl && !spintax
+                    ? renderCommentForFriend(targetTpl, id, profile).replace(/\s+/g, ' ').trim()
                     : '';
-                const branchMatcher = spintaxDraft ? buildSpintaxMatcher(draft, id) : null;
+                const branchMatcher = spintax ? buildSpintaxMatcher(targetTpl, id, profile) : null;
                 const nowSec = Math.floor(Date.now() / 1000);
                 const matched = (boardRes.comments || []).find(c => {
                     if (!c || c.authorSteamId64 !== job.account) return false;
                     // 空文案的留言无法比对，绝不能据此确认已送达。
                     if (!c.text) return false;
                     const age = c.timestamp > 0 ? nowSec - c.timestamp : 0;
-                    // 精确命中只认 30 天内的回执（无时间戳时按未知处理），避免多年前的同文案误判。
+                    if (!targetTpl) return c.timestamp > 0 && age >= -300 && age <= 7200;
+                    // 精确匹配接受 30 天内或时间戳未知的留言。
                     const exactWindow = c.timestamp === 0 || (age >= -300 && age <= 30 * 86400);
-                    if (expectedText && exactWindow && c.text === expectedText) return true;
-                    if (branchMatcher && exactWindow && branchMatcher.test(c.text)) return true;
-                    if (!(c.timestamp > 0)) return false;
-                    // 兜底时间窗收紧到 2 小时：昨天的无关留言不得清掉待核实记录。
-                    return age >= -300 && age <= 7200;
+                    return exactWindow && ((!!expectedText && c.text === expectedText) ||
+                        (branchMatcher?.test(c.text) ?? false));
                 });
                 if (matched) {
                     let saved = true;
@@ -4972,13 +5977,38 @@
             return;
         }
         const message = ($('#fp_textarea').val() || '').trim();
-        if (!message) return alert(t('alertNoMessage'));
-        if (hasNamePlaceholder(message)) {
-            const emptyRendered = plan.ids.some(id => !renderCommentForFriend(message, id).trim());
-            if (emptyRendered) return alert(t('alertEmptyRenderedName'));
+        const profileConfig = readProfileConfig();
+        const recipients = plan.ids.map(id => {
+            const profile = profileConfig.profiles[id] || null;
+            return { id, profile, ...resolveFriendTemplate(id, message, profile, profileConfig) };
+        });
+        const counts = { custom: 0, tag: 0, global: 0, missing: 0 };
+        recipients.forEach(({ source }) => counts[source]++);
+        if (counts.missing) {
+            return alert(counts.custom || counts.tag
+                ? t('alertMissingPerFriendTemplate', { n: counts.missing })
+                : t('alertNoMessage'));
         }
-        // Spintax 任一组可能抽到空白分支时，整条留言会渲染成空白，必须在确认前拦截。
-        if (canRenderBlankSpintax(message)) return alert(t('alertNoMessage'));
+        let maxLength = 0;
+        let sample = '';
+        let missingNames = 0;
+        let usesName = false;
+        let usesAlias = false;
+        for (const [index, { id, profile, template }] of recipients.entries()) {
+            const namePlaceholder = hasNamePlaceholder(template);
+            const aliasPlaceholder = hasAliasPlaceholder(template);
+            const rendered = renderCommentForFriend(template, id, profile);
+            if ((namePlaceholder || aliasPlaceholder) && !rendered.trim()) return alert(t('alertEmptyRenderedName'));
+            if (canRenderBlankSpintax(template)) return alert(t('alertNoMessage'));
+            if ((namePlaceholder || aliasPlaceholder) && canRenderBlankSpintax(template, id, profile)) {
+                return alert(t('alertEmptyRenderedName'));
+            }
+            if (namePlaceholder && !friendNameById(id, false)) missingNames++;
+            usesName ||= namePlaceholder;
+            usesAlias ||= aliasPlaceholder;
+            maxLength = Math.max(maxLength, template.length, rendered.length);
+            if (index === 0) sample = rendered;
+        }
         if (!window.g_sessionID) return alert(t('alertNoSessionId'));
         const sec = getDelaySec();
         const uncertainCount = includeUncertain ? plan.uncertainIds.size : 0;
@@ -4999,13 +6029,17 @@
                 list: `${previewList}${total > previewLimit ? t('previewEtc', { total }) : ''}`
             }));
         }
-        if (message.length > COMMENT_MAX_LEN) {
-            lines.push(t('confirmMsgTooLong', { len: message.length, max: COMMENT_MAX_LEN }));
+        if (maxLength > COMMENT_MAX_LEN) {
+            lines.push(t('confirmMsgTooLong', { len: maxLength, max: COMMENT_MAX_LEN }));
         }
-        if (hasNamePlaceholder(message)) {
-            const sample = renderCommentForFriend(message, plan.ids[0]);
-            const missingNames = plan.ids.filter(id => !friendNameById(id, false)).length;
+        const personalized = counts.custom || counts.tag || usesAlias;
+        if (personalized) lines.push(t('confirmProfileSources', counts));
+        const missingRuleCount = recipients.filter(({ source, missingTemplate }) => source === 'global' && missingTemplate).length;
+        if (missingRuleCount) lines.push(t('confirmMissingRule', { n: missingRuleCount }));
+        if (usesName || personalized) {
             lines.push(t('confirmNamePreview', { sample: `${sample.slice(0, 120)}${sample.length > 120 ? '…' : ''}` }));
+        }
+        if (usesName) {
             lines.push(t('confirmNameRemarkWarn'));
             if (missingNames > 0) lines.push(t('confirmNameMissingCount', { n: missingNames }));
         }
@@ -5028,7 +6062,7 @@
         if (!accountMatches() || !isFriendsPage()) return alert(t('alertContextChangedBeforeStart'));
         if (kind === 'send') $('#fp_status').empty().show();
         appendLog(t('logStartJob', { action, total }) + (skipped ? t('logStartJobSkipped', { skipped: escapeHtml(skipped) }) : ''));
-        return queuePosts(kind, plan, message);
+        return queuePosts(kind, plan, message, profileConfig);
     }
 
     function retryAllFailed(includeUncertain = false) {
@@ -5120,6 +6154,7 @@
         _activeContainer = host || null;
         if (!host) {
             flushDraft();
+            clearCardBadges();
             panel.remove();
             $('#fp_account_notice').remove();
             restoreDocumentTitle();
@@ -5157,8 +6192,20 @@
     function onExternalStorageChange(event) {
         if (!event || !event.key) return;
         if (event.storageArea && event.storageArea !== localStorage) return;
-        if (!accountMatches() || !isFriendsPage() || _posting) return;
+        if (!accountMatches() || !isFriendsPage()) return;
         const k = event.key;
+        if (k === scoped(profilesKey) || k === scoped(tagRulesKey) || k === templatesKey) {
+            FriendProfileStore.resetMem();
+            TagRuleStore.resetMem();
+            if (_posting) {
+                _profileRefreshPending = true;
+            } else {
+                refreshTemplateSelect();
+                refreshProfileUI();
+            }
+            return;
+        }
+        if (_posting) return;
         if (k === scoped(STORE_KEY) || k === scoped('fp_keep_empty')) {
             if (localStorage.getItem(scoped('fp_keep_empty')) === '1' || Store.size() === 0) {
                 _manualSel = true;
@@ -5191,8 +6238,6 @@
                 return;
             }
             syncPrefsToUI(prefs);
-        } else if (k === templatesKey) {
-            refreshTemplateSelect();
         } else if (k === scoped(nameCacheKey)) {
             NameStore.resetMem();
             updateCounter();
