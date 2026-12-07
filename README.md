@@ -1,10 +1,15 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
+[![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-3.1.0-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.1.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
+[![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
+
 面向 Steam 好友列表页的开源批量留言 UserScript（MIT 协议），专为**防重复发送、多账号隔离、跨标签页串行锁**以及**流畅的日常勾选体验**而设计，**仅用于 Steam 好友之间相互留言问候**。
 
-> **⚠️ 使用边界 / Intended Use**: 本脚本**仅限于好友间日常问候与祝福，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途**；详见 [`DISCLAIMER.md`](./DISCLAIMER.md)。
+> **⚠️ 使用边界 / Intended Use**: 本脚本**仅限于好友间日常问候与祝福，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途**；详见 [免责声明 / DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)。
 
-> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [`DISCLAIMER.md`](./DISCLAIMER.md)).
+> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)).
 
 ---
 
@@ -39,9 +44,10 @@
 * **Steam 语言支持**：当前脚本 UI 与回执分类完整支持 **简体中文** 与 **English** Steam 界面；非中/英文 `<html lang>` 默认显示英文 UI，若连续出现两条未识别拒绝，脚本会自动保守暂停。
 
 ### 2. 安装入口
-* **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)
-* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](./steam-friends-commenter.user.js)（v3.1.0）
-* **直接安装 Raw 脚本**：打开仓库中的 [`steam-friends-commenter.user.js`](./steam-friends-commenter.user.js) 或直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
+* **Greasy Fork 一键安装（推荐）**：前往 [Greasy Fork (#609472)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B) 点击「安装此脚本」（或直接访问 [安装直链](https://update.greasyfork.org/scripts/609472/Steam%20%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B.user.js)）。
+* **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)（更新日志见 [CHANGELOG.md](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md)）
+* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.1.0）
+* **GitHub Raw 直装**：直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
 
 ### 3. 从旧版（2.8.x / 2.9.0）迁移
 * 本脚本刻意保留了 `fp_selected_ids`、`fp_sent_ids`、`fp_failed_ids`、`fp_excluded_ids`、`fp_known_ids`、`fp_schemes`、`fp_delay_sec` 等本地存储键名与导出 JSON 格式，**装入本脚本后会自动继承原有记录**。
@@ -53,6 +59,16 @@
 
 1. **首次使用 `{name}` 占位符与在线筛选前**：建议先仅勾选 **1 位带私人备注的好友** 试发或查看发送确认框中的「首条渲染预览」，确认实际页面显示的公开昵称不包含私人备注后再批量发送。
 2. **关于失败导出/导入**：导出的 JSON 含 `"kind": "steam-friends-poster-failed"` 与字符串形式的 17 位 SteamID64；导入时若外部 JSON 使用了未加双引号的 17 位数字 ID，脚本会自动跳过并提示改为字符串格式，以免 JavaScript 精度舍入导致发错人。
+
+---
+
+## 界面预览 (Screenshots)
+
+以下为内置无头 Chrome 渲染的模拟好友页效果（仅使用虚拟演示数据，支持自动跟随 Steam 语言与实时切换）：
+
+| 简体中文界面 | English UI |
+| :---: | :---: |
+| ![简体中文界面](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/docs/screenshots/panel-zh.png) | ![English UI](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/docs/screenshots/panel-en.png) |
 
 ---
 
@@ -71,7 +87,7 @@ npm run test:chrome # 运行无头 Chrome 测试（需本机已安装 Google Chr
 
 ## 免责声明与禁止滥用说明 (Disclaimer & Acceptable Use)
 
-> 完整中英文条款请阅读 [`DISCLAIMER.md`](./DISCLAIMER.md)。
+> 完整中英文条款请阅读 [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)。
 
 * **唯一适用范围（仅限好友问候）**：本脚本**仅用于 Steam 好友之间相互留言问候与节日祝福**（**Strictly for friendly greetings among Steam friends only**）。
 * **严禁滥用与非法用途**：**严禁**将本脚本用于**垃圾广告、商业/灰产引流、骚扰刷屏、钓鱼诈骗、恶意链接分发**或任何**违反适用法律法规及平台规则**的用途（**Spam, harassment, phishing, commercial ads, and any illegal use are strictly prohibited**）。
@@ -81,5 +97,5 @@ npm run test:chrome # 运行无头 Chrome 测试（需本机已安装 Google Chr
 
 ## 致谢与灵感来源
 
-* 本项目按 **MIT License** 开源发布（Author: `QALAN`）；发布或再分发时请自行核实所含全部衍生/重构代码均符合开源授权要求。
+* 本项目按 **[MIT License](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)** 开源发布（Author: `QALAN`）；发布或再分发时请自行核实所含全部衍生/重构代码均符合开源授权要求。
 * 最初功能思路与早期灵感来源于 **Royalgamer06 / Revadike** 在 Greasy Fork 发布的 [Steam Community - Friends Poster (#26001)](https://greasyfork.org/en/scripts/26001-steam-community-friends-poster)（原页面未标注开源协议），特此致谢。
