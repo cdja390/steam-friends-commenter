@@ -286,3 +286,102 @@ test('Chrome <html lang="en"> 自动英文渲染、双标签语言同步与英�
     assert.match(await p.locator('#fp_progress_text').innerText(), /发送完毕/);
     assert.match(await p.title(), /\[✅已完成 1\/1\]/);
 });
+
+test('Chrome v3.2.0：折叠跨刷新记忆、批量上限 10 人、状态筛选、Spintax 预览与暂停续发', async t => {
+    const env = await environment(t);
+    const p = await env.open();
+    const gui = p.locator('#fp_poster_gui');
+    const collapsed = () => gui.evaluate(el => el.classList.contains('fp-collapsed'));
+
+    // 折叠 -> 真刷新后仍保持收起（进度条容器仍在面板主体之外）-> 展开
+    await p.locator('#fp_toggle_collapse').click();
+    assert.equal(await collapsed(), true);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_ui_prefs).collapsed), true);
+    await p.reload();
+    await p.locator('#fp_poster_gui').waitFor({ timeout: 12000 });
+    assert.equal(await collapsed(), true);
+    assert.equal(await p.locator('#fp_panel_body').isVisible(), false);
+    await p.locator('#fp_toggle_collapse').click();
+    assert.equal(await collapsed(), false);
+    await env.ready(p);
+
+    // 注入第三张可见卡片：状态筛选只加 class，不改内联 display
+    await p.evaluate(() => {
+        const card = document.createElement('div');
+        card.className = 'friend_block_v2';
+        card.dataset.steamid = '12345000000000003';
+        card.innerHTML = '<input type="checkbox"><span class="friend_block_name">PlayerThree</span>';
+        document.querySelector('.friends_content').append(card);
+    });
+    await p.locator('#fp_select_online').click();
+    const third = p.locator('.friend_block_v2[data-steamid="12345000000000003"]');
+    await p.locator('#fp_filter_bar .fp-filter-btn[data-filter="selected"]').click();
+    assert.equal(await third.evaluate(el => el.classList.contains('fp-filter-hidden')), true);
+    assert.equal(await third.evaluate(el => el.getAttribute('style')), null);
+    assert.equal(await p.locator(`.friend_block_v2[data-steamid="${id}"]`).evaluate(el => el.classList.contains('fp-filter-hidden')), false);
+    await p.locator('#fp_filter_bar .fp-filter-btn[data-filter="all"]').click();
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.friend_block_v2.fp-filter-hidden').length), 0);
+
+    // Spintax + {name|friend} 预览：只显示公开昵称，再次点击收起
+    await p.locator('#fp_textarea').fill('{Hi|Hello} {name|friend}');
+    await p.locator('#fp_preview_btn').click();
+    const preview = p.locator('#fp_preview_box');
+    assert.equal(await preview.isVisible(), true);
+    const previewText = await preview.innerText();
+    assert.match(previewText, /(?:Hi|Hello) PlayerOne/);
+    assert.equal(previewText.includes('备注一'), false);
+    await p.locator('#fp_preview_btn').click();
+    assert.equal(await preview.isVisible(), false);
+
+    // 批量上限 10 人：14 位全选后只派发前 10 位，余 4 位留在选取中
+    await p.evaluate(() => {
+        const list = document.querySelector('.friends_content');
+        for (let i = 0; i < 11; i++) {
+            const card = document.createElement('div');
+            card.className = 'friend_block_v2';
+            card.dataset.steamid = '12345000000001' + String(i).padStart(3, '0');
+            card.innerHTML = '<input type="checkbox"><span class="friend_block_name">Extra' + i + '</span>';
+            list.append(card);
+        }
+    });
+    await p.locator('#fp_select_all').click();
+    await p.locator('#fp_batch_limit').selectOption('10');
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_ui_prefs).batchLimit), 10);
+    await p.locator('#fp_delay').fill('2');
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => attempts.length === 1);
+    assert.match(await p.evaluate(() => dialogs.at(-1)), /单次上限 10 人/);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_selected_ids).length), 14);
+
+    // 在途暂停 -> 回执落地后停止派发 -> 继续后立即恢复
+    await p.evaluate(() => replies[0].resolve({ success: 1 }));
+    await p.waitForFunction(() => attempts.length === 2, null, { timeout: 15000 });
+    await p.locator('#fp_pause').click();
+    assert.equal((await p.locator('#fp_pause').innerText()).trim(), '继续');
+    await p.evaluate(() => replies[1].resolve({ success: 1 }));
+    await p.waitForTimeout(3000);
+    assert.equal(await p.evaluate(() => attempts.length), 2);
+    assert.match(await p.locator('#fp_progress_text').innerText(), /已暂停/);
+    await p.locator('#fp_pause').click();
+    await p.waitForFunction(() => attempts.length === 3, null, { timeout: 15000 });
+    await p.locator('#fp_delay').fill('1');
+
+    for (let i = 2; i < 10; i++) {
+        await p.waitForFunction(n => window.replies.length > n, i, { timeout: 15000 });
+        await p.evaluate(n => replies[n].resolve({ success: 1 }), i);
+    }
+    await p.waitForFunction(() => document.title.includes('✅已完成 10/10'), null, { timeout: 20000 });
+    assert.match(await p.locator('#fp_progress_text').innerText(), /发送完毕/);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_sent_ids).length), 10);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_selected_ids).length), 14);
+
+    // 第二批：剩余 4 人继续发送至完成
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => attempts.length === 11, null, { timeout: 15000 });
+    for (let i = 10; i < 14; i++) {
+        await p.waitForFunction(n => window.replies.length > n, i, { timeout: 15000 });
+        await p.evaluate(n => replies[n].resolve({ success: 1 }), i);
+    }
+    await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 14, null, { timeout: 20000 });
+    assert.match(await p.locator('#fp_progress_text').innerText(), /发送完毕/);
+});

@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.2.0] - 2026-12-07
+
+### Added & Changed
+- **折叠迷你栏（`#fp_toggle_collapse` / `#fp_panel_body`）**：
+  - 面板标题栏右侧新增「收起 / 展开」按钮，收起后仅保留标题、状态胶囊、语言选择与进度条，模板、文案、快捷勾选、筛选、预览、日志与抽屉全部隐藏。
+  - 偏好写入 `fp_ui_prefs.collapsed` 并跨标签页 `storage` 同步；点击「待处理 / 排除 / 待发」状态胶囊会自动展开面板。
+- **单次发送上限（`#fp_batch_limit`）**：
+  - 留言间隔行新增「单次上限」下拉（`0 = 不限` / `10` / `20` / `30` / `50` / `100`），持久化在 `fp_ui_prefs.batchLimit`。
+  - `computePostingPlan()` 现返回 `totalEligible` 与 `deferredByLimit`：超限时只派发前 N 位，间隔提示、发送确认、收尾日志均明确提示剩余人数留待下一批；上限为 `0` 时全部文案与 3.1.0 逐字节一致。
+- **好友卡片状态筛选胶囊（`#fp_filter_bar`）**：
+  - 新增「全部 / 待发 / 已选 / 失败 / 隐藏排除」五个筛选按钮（`_activeFilter`），仅通过 `.fp-filter-hidden` 影响卡片显示，不改动选取、排除与发送记录；筛选态在重绘后保留、切换账号时重置。
+- **Spintax `{A|B|C}` 与发前预览（`#fp_preview_btn` / `#fp_preview_box`）**：
+  - 文案支持 `{A|B|C}` 随机分支，`{name|朋友}` 占位符先解析昵称、再抽取 Spintax 分支（`hasSpintax()` 会先剔除 `{name...}`，不会误判）。
+  - 新增「预览效果」按钮：列出最多 10 位待发收件人、公开昵称链接与渲染片段、无公开昵称回退标记、批量上限注记，并可用「🎲 换一批示例」（`#fp_preview_reroll`）重新抽取分支；全程不发请求。
+- **真暂停 / 继续（`#fp_pause`）与桌面通知（`#fp_notify`）**：
+  - 「暂停」按钮位于发送与中止之间：暂停时清空定时器但保持 `_posting` 与跨标签 Web Lock，在途请求回执后不再派发，进度文本与标题显示 `[⏸️已暂停]`；「继续」按是否有冷却剩余立即续跑或恢复倒计时。
+  - 可选桌面通知（`fp_ui_prefs.desktopNotify`），首次开启请求浏览器授权，收尾时按成功/停止发送 `notifyDoneTitle` / `notifyStoppedTitle` 与统计正文，异常静默忽略。
+- **繁体中文（zh-TW）Steam 回执兼容**：
+  - `mentionsSendingAccount`、`isCommentNotAllowedError`、`isRateLimitedError` 与 `classifyPost` 的登录判定新增 `帳/戶/號`、`不允許…新增留言`、`此帳戶的設定不允許`、`該用戶的個人資料`、`過於頻繁`、`無法再次張貼`、`請先登入`、`登入已過期` 等繁体写法；`detectAutoLang()` 仍只返回 `zh` / `en`。
+
 ## [3.1.0] - 2026-12-06
 
 ### Added & Changed

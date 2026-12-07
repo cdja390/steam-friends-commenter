@@ -1,7 +1,7 @@
 {
   "name": "steam-friends-commenter",
-  "version": "3.1.0",
-  "description": "Account-scoped Steam friends batch commenter userscript with bilingual (ZH/EN) UI, cross-tab locking, receipt verification, templates, and rate-limit cooldown.",
+  "version": "3.2.0",
+  "description": "Account-scoped Steam friends batch commenter userscript with bilingual (ZH/EN) UI, collapsible mini-bar, batch caps, card status filters, Spintax + dry-run preview, true pause/resume, desktop notifications, cross-tab locking, receipt verification, templates, and rate-limit cooldown.",
   "license": "MIT",
   "author": "QALAN",
   "repository": {
@@ -10,9 +10,9 @@
   },
   "scripts": {
     "check": "node --check steam-friends-commenter.user.js",
-    "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs",
+    "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs",
     "test:chrome": "node --test --test-reporter=spec tests/chrome.test.cjs",
-    "test:all": "node --check steam-friends-commenter.user.js && node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/chrome.test.cjs"
+    "test:all": "node --check steam-friends-commenter.user.js && node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/chrome.test.cjs"
   },
   "devDependencies": {
     "jquery": "^3.7.1",

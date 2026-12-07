@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.1.0
+// @version      3.2.0
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、进度倒计时、防重复待核实及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, anti-duplicate receipt verification, templates, and rate-limit cooldown.
@@ -55,6 +55,11 @@
     const nameCacheKey = 'fp_name_cache';
     const templatesKey = 'fp_msg_templates';
     const prefsKey = 'fp_ui_prefs';
+    const BATCH_LIMIT_VALUES = [0, 10, 20, 30, 50, 100];
+    const CARD_FILTERS = ['all', 'pending', 'selected', 'failed', 'hide_excluded'];
+    const PREVIEW_LIMIT = 10;
+    let _activeFilter = 'all';
+    let _filteringCards = false;
     let dataAccount = '';
     let accountSuffix = '';
     let bindingAccount = '';
@@ -449,6 +454,7 @@
             noEligibleRecipients: '当前没有符合条件的收件人',
             alertNoMessage: '请先填写留言内容',
             alertEmptyRenderedName: '部分好友未读到昵称，替换 {name} 后留言为空，请补充正文或使用 {name|朋友}',
+            logSkipEmptyRendered: '渲染后留言为空（Spintax 空白分支或缺失昵称），已跳过',
             alertNoSessionId: '请先核对登录状态并刷新页面',
             actionSend: '发送',
             actionRetry: '重试',
@@ -468,7 +474,44 @@
             alertContextChangedBeforeStart: '登录账号或页面已变化，请重新确认',
             logStartJob: '开始{action} {total} 人',
             logStartJobSkipped: '，已跳过：{skipped}',
-            stopPageHide: '页面已离开，未保存回执的好友将在下次打开时列为待核实'
+            stopPageHide: '页面已离开，未保存回执的好友将在下次打开时列为待核实',
+            collapseTitle: '收起或展开面板（标题与进度条保持可见）',
+            batchLimitLabel: '单次上限',
+            batchLimitTitle: '单次最多发送人数，超出部分留在选取中等待下一批（0 = 不限）',
+            batchLimitUnlimited: '不限',
+            batchLimitOpt: '{n} 人',
+            delayHintCapped: ' · 单次上限 {limit} 人，余 {deferred} 人留待下一批',
+            confirmBatchDeferred: '单次上限 {limit} 人：本次只发送前 {limit} 位，剩余 {deferred} 位仍留在选取中，可在本批结束后再次发送。',
+            logBatchDeferredNote: '；单次上限 {limit} 人，剩余 {deferred} 人留在选取中待下一批',
+            filterLabel: '状态筛选',
+            filterAll: '全部',
+            filterPending: '待发',
+            filterSelected: '已选',
+            filterFailed: '失败',
+            filterHideExcluded: '隐藏排除',
+            filterTitle: '按好友状态筛选卡片显示（不改变选取与发送记录）',
+            logFilterChanged: '🔎 已切换卡片筛选：{label}（隐藏 {n} 张卡片）',
+            previewBtn: '预览效果',
+            previewTitle: '发送前预览实际渲染结果（只读，不会发送）',
+            previewReroll: '🎲 换一批示例',
+            previewHeader: '共 {n} 位待发',
+            previewHeaderCapped: '（单次上限 {limit} 人，余 {deferred} 人下一批）',
+            previewMissingNames: '，其中 {n} 位无公开昵称将使用回退称呼',
+            previewEmpty: '当前没有待发收件人',
+            previewFallbackTag: '[无公开昵称/回退]',
+            previewNote: '每次预览都会重新抽取 Spintax 随机分支，与真实发送时抽取的结果可能不同。',
+            pauseBtn: '暂停',
+            resumeBtn: '继续',
+            logPaused: '⏸️ 已暂停发送，进度与跨标签锁保留，点「继续」恢复',
+            logPauseWaiting: '⏸️ 已暂停，等待当前请求回执后停止派发',
+            logResumed: '▶️ 已继续发送',
+            progressPaused: ' · ⏸️ 已暂停',
+            titlePausedByUser: '[⏸️已暂停] {orig}',
+            notifyLabel: '桌面通知',
+            notifyTitle: '发送结束后弹出桌面通知（首次开启需授权浏览器通知）',
+            notifyDoneTitle: '好友留言已发送完毕',
+            notifyStoppedTitle: '好友留言任务已停止',
+            notifyBody: '{label} · {stats}'
         },
         en: {
             headerTitle: 'Steam Friends Commenter',
@@ -776,6 +819,7 @@
             noEligibleRecipients: 'No eligible recipients',
             alertNoMessage: 'Please enter a comment message first',
             alertEmptyRenderedName: 'Some friends have no readable nickname so {name} renders empty. Add text or use {name|friend}',
+            logSkipEmptyRendered: 'Rendered comment is empty (blank Spintax branch or missing nickname), skipped',
             alertNoSessionId: 'Please check your login state and refresh the page',
             actionSend: 'send',
             actionRetry: 'retry',
@@ -795,7 +839,44 @@
             alertContextChangedBeforeStart: 'Account or page changed; please confirm again',
             logStartJob: 'Starting {action} for {total} friend(s)',
             logStartJobSkipped: '; skipped: {skipped}',
-            stopPageHide: 'Page closed — friends without saved receipts will be flagged for verification next time'
+            stopPageHide: 'Page closed — friends without saved receipts will be flagged for verification next time',
+            collapseTitle: 'Collapse or expand the panel (title and progress bar stay visible)',
+            batchLimitLabel: 'Batch cap',
+            batchLimitTitle: 'Maximum recipients per batch; the rest stays selected for the next batch (0 = unlimited)',
+            batchLimitUnlimited: 'Unlimited',
+            batchLimitOpt: '{n}',
+            delayHintCapped: ' · batch cap {limit}, {deferred} left for the next batch',
+            confirmBatchDeferred: 'Batch cap {limit}: only the first {limit} recipient(s) are sent now; the remaining {deferred} stay selected for the next batch.',
+            logBatchDeferredNote: '; batch cap {limit}, {deferred} left selected for the next batch',
+            filterLabel: 'Filter',
+            filterAll: 'All',
+            filterPending: 'Pending',
+            filterSelected: 'Selected',
+            filterFailed: 'Failed',
+            filterHideExcluded: 'Hide excluded',
+            filterTitle: 'Filter visible friend cards by status (does not change selection or sent records)',
+            logFilterChanged: '🔎 Card filter: {label} ({n} card(s) hidden)',
+            previewBtn: 'Preview',
+            previewTitle: 'Preview the rendered comment before sending (read-only, nothing is sent)',
+            previewReroll: '🎲 Reroll samples',
+            previewHeader: '{n} pending recipient(s)',
+            previewHeaderCapped: ' (batch cap {limit}, {deferred} for next batch)',
+            previewMissingNames: ', {n} without a public nickname will use the fallback',
+            previewEmpty: 'No pending recipients',
+            previewFallbackTag: '[no public nickname / fallback]',
+            previewNote: 'Every preview re-rolls Spintax branches, so the real send may pick different ones.',
+            pauseBtn: 'Pause',
+            resumeBtn: 'Resume',
+            logPaused: '⏸️ Sending paused; progress and cross-tab lock are kept — click Resume to continue',
+            logPauseWaiting: '⏸️ Paused; waiting for the in-flight receipt before stopping dispatch',
+            logResumed: '▶️ Sending resumed',
+            progressPaused: ' · ⏸️ Paused',
+            titlePausedByUser: '[⏸️Paused] {orig}',
+            notifyLabel: 'Desktop notify',
+            notifyTitle: 'Show a desktop notification when the batch finishes (browser permission required on first use)',
+            notifyDoneTitle: 'Friend comments finished',
+            notifyStoppedTitle: 'Friend comment task stopped',
+            notifyBody: '{label} · {stats}'
         }
     };
 
@@ -831,6 +912,16 @@
         const $el = $('#fp_auto_select_open');
         if ($el.length) return $el.prop('checked') === true;
         return loadPrefs().autoSelectOnOpen === true;
+    }
+
+    function getBatchLimit() {
+        const $el = $('#fp_batch_limit');
+        if ($el.length) {
+            const fromUi = Number($el.val());
+            return BATCH_LIMIT_VALUES.includes(fromUi) ? fromUi : 0;
+        }
+        const stored = Number(loadPrefs().batchLimit);
+        return BATCH_LIMIT_VALUES.includes(stored) ? stored : 0;
     }
 
     function clampDelay(n) {
@@ -886,13 +977,19 @@
         const $hint = $('#fp_delay_hint');
         if (!$hint.length) return;
         const sec = getDelaySec();
-        const pending = computePostingPlan('send').ids.length;
-        $hint.text(t('delayHint', {
+        const plan = computePostingPlan('send');
+        const pending = plan.totalEligible;
+        // 等待合计只按本批实际派发人数计算，与 confirmPosts() 的预估保持一致。
+        let text = t('delayHint', {
             sec,
             pending,
-            est: waitEstimate(pending, sec),
+            est: waitEstimate(plan.ids.length, sec),
             jitter: isJitterEnabled() ? t('jitterNote') : ''
-        }));
+        });
+        if (plan.deferredByLimit > 0) {
+            text += t('delayHintCapped', { limit: getBatchLimit(), deferred: plan.deferredByLimit });
+        }
+        $hint.text(text);
     }
 
     function setDocumentTitle(text) {
@@ -1206,9 +1303,11 @@
 
     function isCardFilterVisible(el) {
         if (!el || !el.isConnected) return false;
+        if (el.classList && el.classList.contains('fp-filter-hidden')) return false;
         let cur = el;
         while (cur && cur.nodeType === 1 && cur !== document.body) {
             if (cur.hidden || cur.classList.contains('hidden')) return false;
+            if (cur.classList.contains('fp-filter-hidden')) return false;
             if (cur.style && cur.style.display === 'none') return false;
             cur = cur.parentElement;
         }
@@ -1863,11 +1962,55 @@
         return /\{name(?:\|([^}]{0,30}))?\}/.test(String(text || ''));
     }
 
+    function hasSpintax(text) {
+        // 先剔除 {name...} 占位符，避免把 {name|朋友} 误判为 Spintax 分支。
+        const stripped = String(text || '').replace(/\{name(?:\|([^}]{0,30}))?\}/g, '');
+        return /\{([^{}|]+(?:\|[^{}|]+)+)\}/.test(stripped);
+    }
+
+    function resolveSpintax(text) {
+        const s = String(text || '');
+        return s.replace(/\{([^{}|]+(?:\|[^{}|]+)+)\}/g, (full, body) => {
+            const parts = String(body).split('|');
+            return parts[Math.floor(Math.random() * parts.length)];
+        });
+    }
+
+    /* 取每个 Spintax 组里 trim 后最短的分支（空白分支长度为 0，必然被选中），
+       用来判断「最坏情况」是否只剩空白。{name...} 先按回退值 / 字面 name 展开，
+       昵称缺失由 confirmPosts 的逐人渲染单独拦截。 */
+    function canRenderBlankSpintax(template) {
+        const raw = String(template || '');
+        if (!raw.trim()) return true;
+        const withoutName = raw.replace(/\{name(?:\|([^}]{0,30}))?\}/g, (_, fallback) =>
+            (fallback !== undefined && String(fallback).trim() ? fallback : 'name'));
+        const shortest = withoutName.replace(/\{([^{}|]+(?:\|[^{}|]+)+)\}/g, (full, body) => {
+            const parts = String(body).split('|');
+            let best = parts[0];
+            for (const part of parts) {
+                if (String(part).trim().length < String(best).trim().length) best = part;
+            }
+            return best;
+        });
+        return !shortest.trim();
+    }
+
+    /* 先用哨兵保护 {name} / {name|回退}，抽完 Spintax 再替换昵称：
+       好友昵称本身含有 {A|B} 时不会被二次当成 Spintax 抽分支。 */
     function renderCommentForFriend(template, steamID) {
-        const s = String(template || '');
-        if (!hasNamePlaceholder(s)) return s;
+        const fallbacks = [];
+        const guarded = String(template || '').replace(/\{name(?:\|([^}]{0,30}))?\}/g, (full, fallback) => {
+            fallbacks.push(fallback !== undefined ? String(fallback) : '');
+            return `\u0000FPN${fallbacks.length - 1}\u0000`;
+        });
+        const expanded = resolveSpintax(guarded);
+        if (!fallbacks.length) return expanded;
         const name = friendNameById(steamID, false);
-        return s.replace(/\{name(?:\|([^}]{0,30}))?\}/g, (_, fallback) => name || (fallback !== undefined ? fallback : ''));
+        return expanded.replace(/\u0000FPN(\d+)\u0000/g, (full, index) => {
+            if (name) return name;
+            const fallback = fallbacks[Number(index)];
+            return fallback === undefined ? '' : fallback;
+        });
     }
 
     function updateCharCount() {
@@ -1917,6 +2060,7 @@
             const sent = stores?.sent || SentStore.load();
             const failed = stores?.failed || FailedStore.load();
             const excluded = stores?.excluded || ExcludeStore.load();
+            const selected = stores?.selected || (_activeFilter !== 'all' ? Store.load() : null);
             for (const el of blocks) {
                 if (!el || !el.isConnected) continue;
                 const id = getSteamId(el);
@@ -1951,22 +2095,106 @@
                     if (el.hasAttribute('data-fp-badge')) el.removeAttribute('data-fp-badge');
                 }
             }
+            applyCardFilter(blocks, { selected, sent, failed, excluded });
         } catch { /* ignore */ }
+    }
+
+    function filterLabelText(name) {
+        if (name === 'pending') return t('filterPending');
+        if (name === 'selected') return t('filterSelected');
+        if (name === 'failed') return t('filterFailed');
+        if (name === 'hide_excluded') return t('filterHideExcluded');
+        return t('filterAll');
+    }
+
+    function isPendingRecipient(id, selected, sent, failed, excluded) {
+        if (!id) return false;
+        const reason = failed.get(id);
+        return selected.has(id)
+            && !excluded.has(id)
+            && !sent.has(id)
+            && !isCommentNotAllowedError(reason)
+            && !isNetworkUncertainError(reason)
+            && (!failed.has(id) || isRateLimitedError(reason));
+    }
+
+    function applyCardFilter(targetCards = null, stores = null) {
+        const prevFiltering = _filteringCards;
+        _filteringCards = true;
+        try {
+            if (!dataAccount) return;
+            const cards = targetCards ? [...targetCards] : [...friendBlocks()];
+            if (!cards.length) return;
+            const filter = _activeFilter;
+            const needSelected = filter === 'selected' || filter === 'pending';
+            const selected = stores?.selected || (needSelected ? Store.load() : null);
+            const sent = stores?.sent || SentStore.load();
+            const failed = stores?.failed || FailedStore.load();
+            const excluded = stores?.excluded || ExcludeStore.load();
+            for (const el of cards) {
+                if (!el || !el.isConnected) continue;
+                const id = getSteamId(el);
+                let hidden = false;
+                if (filter === 'selected') hidden = !selected.has(id);
+                else if (filter === 'hide_excluded') hidden = excluded.has(id);
+                else if (filter === 'failed') hidden = !failed.has(id);
+                else if (filter === 'pending') hidden = !isPendingRecipient(id, selected, sent, failed, excluded);
+                el.classList.toggle('fp-filter-hidden', hidden);
+            }
+        } catch { /* ignore */ } finally {
+            _filteringCards = prevFiltering;
+        }
+    }
+
+    function syncFilterButtons() {
+        $('#fp_filter_bar .fp-filter-btn').each(function () {
+            $(this).toggleClass('is-active', $(this).attr('data-filter') === _activeFilter);
+        });
+    }
+
+    function setActiveFilter(name) {
+        _activeFilter = CARD_FILTERS.includes(name) ? name : 'all';
+        syncFilterButtons();
+        const cards = [...friendBlocks()];
+        applyCardFilter(cards);
+        const hidden = cards.filter(el => el.classList.contains('fp-filter-hidden')).length;
+        appendLog(t('logFilterChanged', { label: escapeHtml(filterLabelText(_activeFilter)), n: hidden }));
     }
 
     function clearCardBadges() {
         friendBlocks().forEach((el) => {
             el.removeAttribute('data-fp-state');
             el.removeAttribute('data-fp-badge');
+            el.classList.remove('fp-filter-hidden');
         });
+        _activeFilter = 'all';
     }
 
     function watchSelection() {
         disconnectSelectionObservers();
 
         const observed = new WeakMap();
+        const reapplyFilter = (mutations) => {
+            if (_filteringCards || _activeFilter === 'all') return;
+            const lost = new Set();
+            for (const record of mutations) {
+                if (record.type !== 'attributes') continue;
+                const el = record.target;
+                if (!el || el.nodeType !== 1 || !el.matches?.('.friend_block_v2')) continue;
+                if (!el.isConnected || el.classList.contains('fp-filter-hidden')) continue;
+                lost.add(el);
+            }
+            if (lost.size) applyCardFilter(lost);
+        };
+
         _selectionObserver = new MutationObserver(mutations => {
-            if (_restoring || _posting || !accountMatches() || !isFriendsPage()) return;
+            if (_filteringCards) return;
+            if (_restoring || !accountMatches() || !isFriendsPage()) return;
+            if (_posting) {
+                // 发送中 Steam 重绘 class 会抹掉筛选标记：只恢复显示，不碰选取记录。
+                reapplyFilter(mutations);
+                return;
+            }
             const additions = new Set();
             for (const { target } of mutations) {
                 const selected = target.classList.contains('selected');
@@ -1977,6 +2205,7 @@
                 // 取消仅由管理模式中的点击写入；Steam 退出管理或重绘时也会剥离 selected。
             }
             if (additions.size) { Store.addMany(additions); updateCounter(); }
+            reapplyFilter(mutations);
         });
 
         function attachCards(cards) {
@@ -2029,7 +2258,16 @@
                         node.querySelectorAll('.friend_block_v2').forEach(el => cards.add(el));
                     }
                 }
-                if (cards.size) attachCards(cards);
+                if (!cards.size) return;
+                if (_posting || _restoring) {
+                    // 发送/恢复期间新插入的卡片只同步筛选显示，绝不写 Store / KnownStore。
+                    if (_activeFilter !== 'all') {
+                        const inserted = [...cards].filter(el => el.isConnected && el.matches('.friend_block_v2[data-steamid]'));
+                        if (inserted.length) applyCardFilter(inserted);
+                    }
+                    return;
+                }
+                attachCards(cards);
             });
             _listObserver.observe(_observedList, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-steamid'] });
         }
@@ -2238,6 +2476,39 @@
     border-color: #a34545;
     color: #ff8e8e;
 }
+#fp_poster_gui.fp-collapsed #fp_panel_body {
+    display: none;
+}
+#fp_poster_gui.fp-collapsed .fp-header {
+    margin-bottom: 0;
+}
+#fp_poster_gui .fp-filter-btn {
+    font-size: 11px;
+    padding: 3px 10px;
+    background: #16202d;
+    border: 1px solid #2a475e;
+    border-radius: 10px;
+    color: #c6d4df;
+    cursor: pointer;
+}
+#fp_poster_gui .fp-filter-btn.is-active {
+    border-color: #66c0f4;
+    color: #ffffff;
+    background: #2a475e;
+}
+#fp_poster_gui .fp-preview-box {
+    margin-top: 8px;
+    background: #101924;
+    border: 1px solid #2a475e;
+    border-radius: 3px;
+    padding: 8px 10px;
+    color: #c6d4df;
+    font-size: 12px;
+    line-height: 1.7;
+}
+.friend_block_v2.fp-filter-hidden {
+    display: none !important;
+}
         `;
         (document.head || document.documentElement).appendChild(style);
     }
@@ -2258,6 +2529,98 @@
         };
     }
 
+    function setPanelCollapsed(next, persist = true) {
+        const $gui = $('#fp_poster_gui');
+        if (!$gui.length) return;
+        const collapsed = next === true;
+        $gui.toggleClass('fp-collapsed', collapsed);
+        $('#fp_toggle_collapse').find('span').text(t(collapsed ? 'toggleExpand' : 'toggleCollapse'));
+        $('#fp_toggle_collapse').attr('title', t('collapseTitle'));
+        if (persist) savePrefs({ collapsed });
+    }
+
+    function togglePanelCollapsed() {
+        const $gui = $('#fp_poster_gui');
+        if (!$gui.length) return;
+        setPanelCollapsed(!$gui.hasClass('fp-collapsed'));
+    }
+
+    function expandPanelIfCollapsed() {
+        const $gui = $('#fp_poster_gui');
+        if (!$gui.length || !$gui.hasClass('fp-collapsed')) return;
+        setPanelCollapsed(false);
+    }
+
+    /* 按持久化的偏好重刷面板控件：跨标签 storage 同步、任务收尾（含暂停）后都走这里。 */
+    function syncPrefsToUI(prefs = loadPrefs()) {
+        const p = prefs && typeof prefs === 'object' ? prefs : {};
+        $('#fp_lang_select').val(getLangPref());
+        const storedLimit = Number(p.batchLimit);
+        $('#fp_batch_limit').val(String(BATCH_LIMIT_VALUES.includes(storedLimit) ? storedLimit : 0));
+        $('#fp_jitter').prop('checked', p.jitter === true);
+        $('#fp_auto_cooldown').prop('checked', p.autoCooldown === true);
+        $('#fp_notify').prop('checked', p.desktopNotify === true);
+        $('#fp_auto_select_open').prop('checked', p.autoSelectOnOpen === true);
+        const $gui = $('#fp_poster_gui');
+        if ($gui.length) {
+            const wantCollapsed = p.collapsed === true;
+            if ($gui.hasClass('fp-collapsed') !== wantCollapsed) setPanelCollapsed(wantCollapsed, false);
+        }
+        updateDelayHint();
+    }
+
+    /* 预览箱已展开时，编辑文案 / 换模板 / 改上限后立刻重绘，不再需要手动点「换一批示例」。 */
+    function refreshPreviewIfOpen() {
+        const $box = $('#fp_preview_box');
+        if (!$box.length || $box.css('display') === 'none') return;
+        renderPreviewBox();
+    }
+
+    function previewHeaderText(plan) {
+        let text = t('previewHeader', { n: plan.totalEligible });
+        if (plan.deferredByLimit > 0) {
+            text += t('previewHeaderCapped', { limit: getBatchLimit(), deferred: plan.deferredByLimit });
+        }
+        return text;
+    }
+
+    function renderPreviewBox() {
+        const $box = $('#fp_preview_box');
+        if (!$box.length) return;
+        const msg = ($('#fp_textarea').val() || '').trim();
+        const plan = computePostingPlan('send');
+        if (!plan.ids.length) {
+            $box.html(`<div style="color:#8f98a0;">${escapeHtml(t('previewEmpty'))}</div>`);
+            return;
+        }
+        const shown = plan.ids.slice(0, PREVIEW_LIMIT);
+        const missing = shown.filter(id => !friendNameById(id, false)).length;
+        const parts = [];
+        let header = `<div style="color:#9fd8ff;font-weight:600;">${escapeHtml(previewHeaderText(plan))}`;
+        if (missing > 0) header += escapeHtml(t('previewMissingNames', { n: missing }));
+        header += '</div>';
+        parts.push(header);
+        if (!msg) {
+            parts.push(`<div style="color:#8f98a0;">${escapeHtml(t('alertNoMessage'))}</div>`);
+        } else {
+            for (const id of shown) {
+                const rendered = renderCommentForFriend(msg, id);
+                const fallback = friendNameById(id, false)
+                    ? ''
+                    : ` <span style="color:#f0ad4e;">${escapeHtml(t('previewFallbackTag'))}</span>`;
+                const snippet = rendered.length > 200 ? `${rendered.slice(0, 200)}…` : rendered;
+                parts.push(`<div style="margin-top:4px;">${idLink(id)}${fallback}` +
+                    `<div style="color:#8ed621;white-space:pre-wrap;word-break:break-word;">${escapeHtml(snippet)}</div></div>`);
+            }
+            parts.push(`<div style="color:#8f98a0;font-size:11px;margin-top:6px;">${escapeHtml(t('previewNote'))}</div>`);
+        }
+        if (hasSpintax(msg)) {
+            parts.push(`<button id="fp_preview_reroll" type="button" class="btn_darkblue_white_innerfade btn_medium" style="margin-top:6px;">` +
+                `<span>${escapeHtml(t('previewReroll'))}</span></button>`);
+        }
+        $box.html(parts.join(''));
+    }
+
     function injectUI() {
         ensureStyles();
         const hadTextarea = $('#fp_textarea').length > 0;
@@ -2266,6 +2629,7 @@
         const prevLogVisible = $('#fp_status').length > 0 && $('#fp_status').css('display') !== 'none';
         const prevLogScrollTop = $('#fp_status').length ? $('#fp_status')[0].scrollTop : 0;
         const prevProgressVisible = $('#fp_progress_wrap').length > 0 && $('#fp_progress_wrap').css('display') !== 'none';
+        const prevPreviewVisible = $('#fp_preview_box').length > 0 && $('#fp_preview_box').css('display') !== 'none';
         const prevSchemeName = $('#fp_scheme_name').val();
         const prevTplName = $('#fp_tpl_name').val();
         const prefs = loadPrefs();
@@ -2278,14 +2642,18 @@
         const langPref = getLangPref();
         const helpLis = t('helpItems', { delayMin: DELAY_MIN, delayMax: DELAY_MAX })
             .map(item => `<li>${escapeHtml(item)}</li>`).join('');
+        const collapsed = prefs.collapsed === true;
+        // 重建面板时旧的 <select> 仍在 DOM 中，必须读持久化偏好而不是陈旧控件值。
+        const storedLimit = Number(prefs.batchLimit);
+        const currentLimit = BATCH_LIMIT_VALUES.includes(storedLimit) ? storedLimit : 0;
 
         $('#fp_poster_gui').remove();
 
         const gui = `
-        <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}">
+        <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.1.0</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.2.0</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -2295,8 +2663,16 @@
                         <option value="zh">简体中文</option>
                         <option value="en">English</option>
                     </select>
+                    <button id="fp_toggle_collapse" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('collapseTitle'))}">
+                        <span>${escapeHtml(t(collapsed ? 'toggleExpand' : 'toggleCollapse'))}</span>
+                    </button>
                 </div>
             </div>
+            <div id="fp_progress_wrap" class="fp-progress-wrap" style="display:none;">
+                <div class="fp-progress-track"><div id="fp_progress_bar" class="fp-progress-fill"></div></div>
+                <div id="fp_progress_text" style="color:#9fd8ff; font-size:11px;">${escapeHtml(t('progressInit'))}</div>
+            </div>
+            <div id="fp_panel_body">
             <div class="fp-row" style="margin-top:4px; justify-content:space-between;">
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <select id="fp_tpl_select" class="fp-select" style="max-width:190px;"></select>
@@ -2305,6 +2681,7 @@
                     <button id="fp_tpl_del" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('tplDelBtn'))}</span></button>
                     <button id="fp_insert_name" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('insertNameTitle'))}"><span>${escapeHtml(t('insertNameBtn'))}</span></button>
                     <button id="fp_clear_msg" type="button" class="btn_darkblue_white_innerfade btn_medium"><span>${escapeHtml(t('clearMsgBtn'))}</span></button>
+                    <button id="fp_preview_btn" type="button" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('previewTitle'))}"><span>${escapeHtml(t('previewBtn'))}</span></button>
                 </div>
                 <span id="fp_char_hint" style="color:#8f98a0; font-size:11px;">${escapeHtml(t('charHint', { len: 0, max: COMMENT_MAX_LEN }))}</span>
             </div>
@@ -2314,6 +2691,7 @@
                 border:1px solid #417a9b; border-radius:3px;
                 padding:8px; font-size:13px; resize:vertical;"
                 placeholder="${escapeHtml(t('textareaPlaceholder'))}"></textarea>
+            <div id="fp_preview_box" class="fp-preview-box" style="display:none;"></div>
             <div class="fp-row">
                 <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('delayLabel'))}</span>
                 <input id="fp_delay" type="number" min="${DELAY_MIN}" max="${DELAY_MAX}" step="1" value="${getDelaySec()}" class="fp-input" style="width:64px;">
@@ -2322,21 +2700,29 @@
                 ${[2, 4, 6, 8, 12].map((s) =>
                     `<button type="button" class="fp-delay-preset btn_darkblue_white_innerfade btn_medium" data-sec="${s}"><span>${s}s</span></button>`
                 ).join('')}
+                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('batchLimitLabel'))}</span>
+                <select id="fp_batch_limit" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('batchLimitTitle'))}">
+                    ${BATCH_LIMIT_VALUES.map((n) => `<option value="${n}"${n === currentLimit ? ' selected' : ''}>${escapeHtml(n === 0 ? t('batchLimitUnlimited') : t('batchLimitOpt', { n }))}</option>`).join('')}
+                </select>
                 <label class="fp-check-label" title="${escapeHtml(t('jitterTitle'))}">
                     <input id="fp_jitter" type="checkbox"${prefs.jitter ? ' checked' : ''}>${escapeHtml(t('jitterLabel'))}
                 </label>
                 <label class="fp-check-label" title="${escapeHtml(t('autoCooldownTitle', { sec: RATE_COOLDOWN_SEC }))}">
                     <input id="fp_auto_cooldown" type="checkbox"${prefs.autoCooldown ? ' checked' : ''}>${escapeHtml(t('autoCooldownLabel'))}
                 </label>
+                <label class="fp-check-label" title="${escapeHtml(t('notifyTitle'))}">
+                    <input id="fp_notify" type="checkbox"${prefs.desktopNotify ? ' checked' : ''}>${escapeHtml(t('notifyLabel'))}
+                </label>
                 <span id="fp_delay_hint" style="color:#8ed621; font-size:11px;"></span>
-            </div>
-            <div id="fp_progress_wrap" class="fp-progress-wrap" style="display:none;">
-                <div class="fp-progress-track"><div id="fp_progress_bar" class="fp-progress-fill"></div></div>
-                <div id="fp_progress_text" style="color:#9fd8ff; font-size:11px;">${escapeHtml(t('progressInit'))}</div>
             </div>
             <div class="fp-row">
                 <button id="fp_submit" class="btn_green_white_innerfade btn_medium">
                     <span>${escapeHtml(t('submitSend'))}</span>
+                </button>
+                <button id="fp_pause" type="button" class="btn_medium" disabled style="
+                    background:#2a475e; color:#c6d4df; border:1px solid #66c0f4;
+                    border-radius:2px; padding:0 14px; opacity:0.45; pointer-events:none; cursor:default;">
+                    <span>${escapeHtml(t('pauseBtn'))}</span>
                 </button>
                 <button id="fp_abort" type="button" class="btn_medium" disabled style="
                     background:#6b2a2a; color:#f5d0d0; border:1px solid #a34545;
@@ -2374,6 +2760,12 @@
                 <button id="fp_clear_sel" class="btn_darkblue_white_innerfade btn_medium">
                     <span>${escapeHtml(t('clearSelBtn'))}</span>
                 </button>
+            </div>
+            <div id="fp_filter_bar" class="fp-row">
+                <span style="color:#8f98a0; font-size:12px;" title="${escapeHtml(t('filterTitle'))}">${escapeHtml(t('filterLabel'))}</span>
+                ${CARD_FILTERS.map((f) =>
+                    `<button type="button" class="fp-filter-btn${_activeFilter === f ? ' is-active' : ''}" data-filter="${f}" title="${escapeHtml(t('filterTitle'))}">${escapeHtml(filterLabelText(f))}</button>`
+                ).join('')}
             </div>
             <details id="fp_drawer_advanced" class="fp-drawer"${advOpen ? ' open' : ''}>
                 <summary>${escapeHtml(t('drawerAdvancedSummary'))}</summary>
@@ -2414,12 +2806,15 @@
                 <ul class="fp-help-list">${helpLis}</ul>
             </details>
             <div id="fp_disclaimer" class="fp-disclaimer">${escapeHtml(t('disclaimerBanner'))}</div>
+            </div>
         </div>`;
 
         const $anchor = $('#manage_friends > .row').last();
         ($anchor.length ? $anchor : $('#manage_friends')).before(gui);
 
         $('#fp_lang_select').val(langPref);
+        $('#fp_batch_limit').val(String(currentLimit));
+        $('#fp_toggle_collapse').on('click', togglePanelCollapsed);
         decorateRemoveButton();
 
         const initMsg = prevMsg !== undefined ? prevMsg : loadDraft();
@@ -2454,6 +2849,7 @@
         $('#fp_textarea').on('input', function () {
             scheduleSaveDraft(this.value);
             updateCharCount();
+            refreshPreviewIfOpen();
         }).on('blur', () => {
             flushDraft();
         }).on('focus', () => {
@@ -2474,16 +2870,19 @@
             $('#fp_textarea').val(text);
             saveDraft(text);
             updateCharCount();
+            refreshPreviewIfOpen();
         });
         $('#fp_tpl_save').on('click', whenIdle(saveTemplate));
         $('#fp_tpl_del').on('click', whenIdle(deleteTemplate));
         $('#fp_insert_name').on('click', whenIdle(() => {
             insertAtCursor(document.getElementById('fp_textarea'), t('nameSnippet'));
+            refreshPreviewIfOpen();
         }));
         $('#fp_clear_msg').on('click', whenIdle(() => {
             $('#fp_textarea').val('');
             saveDraft('');
             updateCharCount();
+            refreshPreviewIfOpen();
         }));
 
         $('#fp_delay').on('change input', function () {
@@ -2513,9 +2912,41 @@
         $('#fp_drawer_help').on('toggle', function () {
             savePrefs({ helpOpen: this.open });
         });
-        updateDelayHint();
+        syncPrefsToUI(prefs);
+
+        $('#fp_batch_limit').on('change', function () {
+            const raw = Number($(this).val());
+            const limit = BATCH_LIMIT_VALUES.includes(raw) ? raw : 0;
+            $(this).val(String(limit));
+            savePrefs({ batchLimit: limit });
+            updateCounter();
+            refreshPreviewIfOpen();
+        });
+        $('#fp_notify').on('change', function () {
+            const enabled = this.checked === true;
+            savePrefs({ desktopNotify: enabled });
+            if (enabled && typeof window.Notification === 'function' && Notification.permission === 'default') {
+                try { Promise.resolve(Notification.requestPermission()).catch(() => {}); } catch { /* ignore */ }
+            }
+        });
+        $('#fp_filter_bar').on('click', '.fp-filter-btn', function (e) {
+            e.preventDefault();
+            setActiveFilter($(this).attr('data-filter'));
+        });
+        $('#fp_preview_btn').on('click', whenIdle(function (e) {
+            e.preventDefault();
+            const $box = $('#fp_preview_box');
+            if (!$box.length) return;
+            if ($box.is(':visible')) {
+                $box.hide();
+                return;
+            }
+            renderPreviewBox();
+            $box.show();
+        }));
 
         $('#fp_submit').on('click', startPosting);
+        $('#fp_pause').on('click', togglePausePosting);
         $('#fp_abort').on('click', abortPosting);
         $('#fp_reset_round').on('click', whenIdle(resetRoundProgress, true));
         $('#fp_view_failed').on('click', () => readProgress(showFailedList));
@@ -2599,6 +3030,10 @@
             restoreSelection(true);
         }));
         updateCounter();
+        if (prevPreviewVisible) {
+            renderPreviewBox();
+            $('#fp_preview_box').show();
+        }
     }
 
     /* ══════════════════════════════════════════
@@ -2627,16 +3062,25 @@
         _delegatesBound = true;
 
         $(document).on('click', '.fp-badge-failed', function () {
+            expandPanelIfCollapsed();
             readProgress(showFailedList);
         });
         $(document).on('click', '.fp-badge-exclude', function () {
+            expandPanelIfCollapsed();
             const drawer = document.getElementById('fp_drawer_advanced');
             if (drawer) drawer.open = true;
             savePrefs({ advancedOpen: true });
         });
         $(document).on('click', '.fp-badge-pending', function () {
+            expandPanelIfCollapsed();
             if (!_posting) startPosting();
         });
+
+        /* 预览箱内的「换一批示例」只重新抽取 Spintax 分支，不发送任何请求。 */
+        $(document).on('click', '#fp_preview_reroll', whenIdle(function (e) {
+            e.preventDefault();
+            renderPreviewBox();
+        }));
 
         /* 单条重试也使用同一队列，并在点击时重新读取失败记录。 */
         $(document).on('click', '.fp-retry-one, .fp-inline-retry', whenIdle(function (e) {
@@ -2749,7 +3193,8 @@
     }
 
     function updateCounter() {
-        const n = Store.size();
+        const selected = Store.load();
+        const n = selected.size;
         const sent = SentStore.load();
         const failed = FailedStore.load();
         const excluded = ExcludeStore.load();
@@ -2776,7 +3221,7 @@
         const pendingN = computePostingPlan('send').ids.length;
         updateBadges(n, vis, pendingN, ex, failN, notAllowedN);
         updateDelayHint();
-        refreshCardBadges(null, { sent, failed, excluded });
+        refreshCardBadges(null, { selected, sent, failed, excluded });
     }
 
     /* ══════════════════════════════════════════
@@ -2825,19 +3270,20 @@
     }
 
     function mentionsSendingAccount(reason) {
-        return /(?:您|你)的\s*(?:Steam\s*)?(?:[帐账][户号]|个人|隐私)|\byour (?:own )?(?:Steam )?(?:account|profile|privacy|settings?)\b/i.test(reason);
+        return /(?:您|你)的\s*(?:Steam\s*)?(?:[帐账帳][户戶號号]|个人|個人|隐私|隱私)|\byour (?:own )?(?:Steam )?(?:account|profile|privacy|settings?)\b/i.test(reason);
     }
 
     function isCommentNotAllowedError(reason, requireProfile = false) {
         const s = String(reason || '');
         if (/^(?:网络异常|回执待核实)[（(:：]|^留言过于频繁（HTTP 429）|^(?:Network error|Pending verification)\s*\(|^Rate limited \(HTTP 429\)/i.test(s)) return false;
         const refusal = /不允许.{0,6}添加留言|[帐账]户的设置不允许|个人设置不可留言/.test(s)
+            || /不允許.{0,6}(?:添加|新增)?留言|[帐帳][戶號]的?設定不允許|個人設定不可留言/.test(s)
             || /not allowed to (?:post|add) comments?/i.test(s)
             || /settings?(?: on this (?:profile|account))? (?:do not|don't) allow you to (?:post|add) comments?/i.test(s)
             || /(?:this (?:user|profile|account)|profile owner)(?:['’]s (?:(?:profile|privacy) )?settings?)? (?:do not|does not|don't|doesn't) allow comments?/i.test(s);
         if (!requireProfile || !refusal) return refusal;
         if (mentionsSendingAccount(s)) return false;
-        return /(?:此|该|这[个位]?)(?:[帐账][户号]的?设置|用户|玩家|个人资料)|对方|个人设置不可留言/.test(s)
+        return /(?:此|该|該|這[个個位]?)(?:[帐账帳][户戶號]的?[设設][置定]|用户|用戶|使用者|玩家|个人资料|個人資料)(?:的?[个個]人資料)?|对方|對方|个人设置不可留言|個人設定不可留言/.test(s)
             || /\b(?:on|to) this (?:user|profile|account)\b|\btheir (?:profile|settings?)\b/i.test(s)
             || /\b(?:this (?:user|profile|account)|profile owner)(?:['’]s (?:(?:profile|privacy) )?settings?| (?:does not|doesn't) allow comments?)\b/i.test(s);
     }
@@ -2850,10 +3296,10 @@
 
     function isRateLimitedError(reason) {
         const s = String(reason || '');
-        return /过于频繁/.test(s)
+        return /过于频繁|過於頻繁/.test(s)
             || /^Rate limited \(HTTP 429\)/i.test(s)
             || /posting (?:comments? )?too frequently/i.test(s)
-            || /cannot post again/i.test(s);
+            || /cannot post again|無法再次張貼/i.test(s);
     }
 
     function computePostingPlan(kind, candidates = null, includeUncertain = false) {
@@ -2861,7 +3307,7 @@
         const failed = FailedStore.load();
         const sent = SentStore.load();
         const excluded = ExcludeStore.load();
-        const ids = [];
+        let ids = [];
         const uncertainIds = new Set();
         const skipped = { excluded: 0, completed: 0, notAllowed: 0, uncertain: 0, other: 0, unavailable: 0 };
         for (const id of candidates || (kind === 'send' ? selected : failed.keys())) {
@@ -2885,7 +3331,16 @@
                 ids.push(id);
             }
         }
-        return { ids, uncertainIds, skipped };
+        const totalEligible = ids.length;
+        let deferredByLimit = 0;
+        if (kind === 'send' && !candidates) {
+            const limit = getBatchLimit();
+            if (limit > 0 && ids.length > limit) {
+                deferredByLimit = ids.length - limit;
+                ids = ids.slice(0, limit);
+            }
+        }
+        return { ids, uncertainIds, skipped, totalEligible, deferredByLimit };
     }
 
     function skipSummary(skipped) {
@@ -2904,17 +3359,21 @@
         const remainItems = Math.max(0, job.ids.length - job.index);
         const etaSec = (job.waitRemainSec || 0) + Math.max(0, remainItems - (job.waitMode === 'cooldown' ? 1 : 0)) * getDelaySec();
         let status = t('progressStatus', { done: job.index, total, pct });
-        if (job.inFlight) {
+        if (job.paused) {
+            status += t('progressPaused');
+        } else if (job.inFlight) {
             status += t('progressInFlight');
         } else if (job.waitMode === 'cooldown' && job.waitRemainSec > 0) {
             status += t('progressCooldown', { sec: job.waitRemainSec });
         } else if (job.waitMode === 'interval' && job.waitRemainSec > 0) {
             status += t('progressInterval', { sec: job.waitRemainSec });
         }
-        if (remainItems > 0) status += t('progressEta', { dur: formatDuration(etaSec) });
+        if (!job.paused && remainItems > 0) status += t('progressEta', { dur: formatDuration(etaSec) });
         $('#fp_progress_text').text(status);
         $('#fp_submit').find('span').text(`${t(job.kind === 'send' ? 'submitSending' : 'submitRetrying')} (${job.index}/${total})…`);
-        setDocumentTitle(t('titlePosting', { done: job.index, total, orig: _origTitle }));
+        setDocumentTitle(job.paused
+            ? t('titlePausedByUser', { orig: _origTitle })
+            : t('titlePosting', { done: job.index, total, orig: _origTitle }));
     }
 
     function setPostingUI(on, kind, job = null) {
@@ -2924,15 +3383,49 @@
         $('#fp_abort').prop('disabled', !on).css({
             opacity: on ? '1' : '0.45', pointerEvents: on ? 'auto' : 'none', cursor: on ? 'pointer' : 'default'
         });
+        $('#fp_pause').prop('disabled', !on).css({
+            opacity: on ? '1' : '0.45', pointerEvents: on ? 'auto' : 'none', cursor: on ? 'pointer' : 'default'
+        });
+        // SPA 重建面板时按任务真实暂停状态还原按钮文案，避免暂停中被改回「暂停」。
+        $('#fp_pause span').text(t(on && job && job.paused ? 'resumeBtn' : 'pauseBtn'));
         $('#fp_poster_gui').find(
             '#fp_lang_select, #fp_reset_round, #fp_select_all, #fp_invert_sel, #fp_select_online, #fp_select_visible, #fp_unselect_visible, ' +
             '#fp_save_sel, #fp_clear_sel, #fp_import_failed, #fp_purge_not_allowed, ' +
             '#fp_scheme_select, #fp_scheme_name, #fp_scheme_save, #fp_scheme_load, #fp_scheme_exclude, #fp_scheme_del, ' +
             '#fp_save_exclude, #fp_clear_exclude, ' +
-            '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_clear_msg, ' +
+            '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_clear_msg, #fp_preview_btn, ' +
+            '#fp_batch_limit, #fp_notify, ' +
             '#fp_jitter, #fp_auto_cooldown, #fp_auto_select_open'
         ).prop('disabled', on);
         if (on && job) renderJobProgress(job);
+    }
+
+    function togglePausePosting() {
+        const job = _job;
+        if (!job || job.stopReason) return;
+        const $label = $('#fp_pause').find('span');
+        if (!job.paused) {
+            job.paused = true;
+            // 冷却倒计时中暂停：记住剩余冷却，恢复时继续冷却而不是立刻重试。
+            if (job.waitMode === 'cooldown' && job.waitRemainSec > 0) {
+                job.pendingCooldownMs = job.waitRemainSec * 1000;
+            }
+            clearJobTimers(job);
+            $label.text(t('resumeBtn'));
+            if (job.inFlight) appendLog(t('logPauseWaiting'));
+            else appendLog(t('logPaused'));
+            renderJobProgress(job);
+            return;
+        }
+        job.paused = false;
+        $label.text(t('pauseBtn'));
+        appendLog(t('logResumed'));
+        if (job.inFlight) {
+            renderJobProgress(job);
+            return;
+        }
+        if (job.index >= job.ids.length) finishJob(job);
+        else job.resumeDispatch();
     }
 
     function currentAccountName() {
@@ -3059,6 +3552,7 @@
             $('#fp_poster_gui').remove();
             clearVisualSelection();
             clearCardBadges();
+            _activeFilter = 'all';
             NameStore.resetMem();
             _lastJobSummary = null;
             restoreDocumentTitle();
@@ -3204,7 +3698,10 @@
             stopReasonKey: job.stopReasonKey || '',
             stopReason: job.stopReason || ''
         };
-        appendLog(t('logJobSummary', { label, stats, remain }));
+        const deferredNote = job.deferredByLimit > 0
+            ? t('logBatchDeferredNote', { limit: job.batchLimit, deferred: job.deferredByLimit })
+            : '';
+        appendLog(t('logJobSummary', { label, stats, remain }) + escapeHtml(deferredNote));
         const $wrap = $('#fp_progress_wrap');
         if ($wrap.length) {
             const pct = job.ids.length ? Math.round((job.index / job.ids.length) * 100) : 100;
@@ -3215,6 +3712,14 @@
             setDocumentTitle(t(job.aborted ? 'titleAborted' : 'titlePaused', { orig: _origTitle }));
         } else {
             setDocumentTitle(t('titleDone', { ok: job.success, total: job.ids.length, orig: _origTitle }));
+        }
+        if (!job.unloading && loadPrefs().desktopNotify === true &&
+            typeof window.Notification === 'function' && Notification.permission === 'granted') {
+            try {
+                new Notification(t((job.stopReason || job.stopReasonKey) ? 'notifyStoppedTitle' : 'notifyDoneTitle'), {
+                    body: t('notifyBody', { label, stats })
+                });
+            } catch { /* 桌面通知失败不影响发送结果 */ }
         }
         try {
             if (job.kind === 'send') {
@@ -3234,9 +3739,14 @@
             selectionRoot() !== _observedList || !$('#fp_poster_gui').length) {
             onNavigate(t('navReasonJobEnd'));
         } else {
-            if (needPostJobLangSync && !job.unloading) {
-                flushDraft();
-                injectUI();
+            if (!job.unloading) {
+                // 任务期间其它标签页改过 fp_ui_prefs；结束（含暂停/中止）后统一按持久化值重建控件。
+                if (needPostJobLangSync) {
+                    flushDraft();
+                    injectUI();
+                } else {
+                    syncPrefsToUI();
+                }
             }
             scanSelection?.();
         }
@@ -3246,6 +3756,8 @@
         const job = _job;
         if (!job || job.stopReason) return;
         setJobStop(job, 'stopAborted', true);
+        job.paused = false;
+        job.pendingCooldownMs = 0;
         clearJobTimers(job);
         if (job.inFlight) appendLog(t('logAbortWaiting'));
         else finishJob(job);
@@ -3271,7 +3783,7 @@
         if (status === 401) return { state: 'auth', reason: `HTTP 401 ${reason}` };
         const loginPage = xhr && (/^https?:\/\/steamcommunity\.com\/login(?:[/?#]|$)/i.test(xhr.responseURL || '') ||
             /<form\b[^>]*(?:\bid=["']login_?form["']|\baction=["']\/login(?:[/?"']))/i.test(xhr.responseText || ''));
-        const loginError = /请先登录|尚未登录|登录(?:状态)?已过期|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i.test(detail);
+        const loginError = /请先登录|請先登入|您必須(?:先)?登入|必須先登入|尚未登录|尚未登入|登录(?:状态)?已过期|登入(?:狀態)?已過期|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i.test(detail);
         if (status === 403) {
             const statusDetail = `HTTP 403 ${reason}`;
             if (loginPage || loginError || (mentionsSendingAccount(detail) && isCommentNotAllowedError(detail))) {
@@ -3382,7 +3894,9 @@
             kind, ids: plan.ids, uncertainIds: plan.uncertainIds, index: 0,
             account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
             inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
-            aborted: false, unloading: false, stopReasonKey: '', stopReason: '', success: 0, denied: 0, rejected: 0, uncertain: 0, skipped: 0
+            aborted: false, unloading: false, stopReasonKey: '', stopReason: '', success: 0, denied: 0, rejected: 0, uncertain: 0, skipped: 0,
+            deferredByLimit: plan.deferredByLimit || 0, batchLimit: getBatchLimit(),
+            paused: false, pendingCooldownMs: 0, resumeDispatch: null
         };
         _lastJobSummary = null;
         _postingLockLang = _uiLang || resolveLang();
@@ -3399,6 +3913,18 @@
                 finishJob(job);
             }
         }
+
+        job.resumeDispatch = () => {
+            if (_job !== job) return;
+            const ms = job.pendingCooldownMs;
+            job.pendingCooldownMs = 0;
+            if (ms > 0) {
+                job.timer = setTimeout(dispatchNext, ms);
+                startWaitCountdown(job, ms, 'cooldown');
+            } else {
+                dispatchNext();
+            }
+        };
 
         function sendNext() {
             while (!job.stopReason && job.index < job.ids.length) {
@@ -3417,6 +3943,15 @@
                     renderJobProgress(job);
                     continue;
                 }
+                // 逐人渲染后再写 fp_inflight：Spintax 空白分支 / 缺失昵称导致的空留言直接跳过，
+                // 绝不用空白内容占用跨标签锁或发出请求。
+                const renderedComment = renderCommentForFriend(message, id);
+                if (!renderedComment || !renderedComment.trim()) {
+                    job.skipped++;
+                    appendLog(`${idLink(id)} ⏭️ ${t('logSkipEmptyRendered')}`);
+                    renderJobProgress(job);
+                    continue;
+                }
                 const pendingKey = 'fp_inflight:' + job.account;
                 try {
                     localStorage.setItem(pendingKey, id);
@@ -3428,7 +3963,6 @@
                 job.inFlight = true;
                 renderJobProgress(job);
                 let response, failedXhr, failureType;
-                const renderedComment = renderCommentForFriend(message, id);
                 try {
                     $.ajax({
                         url: `https://steamcommunity.com/comment/Profile/post/${id}/-1/`,
@@ -3471,6 +4005,10 @@
                         }
                         if (job.stopReason || job.index === job.ids.length) {
                             finishJob(job);
+                        } else if (job.paused) {
+                            // 暂停期间不排程下一批；恢复时按是否有冷却剩余决定立即派发或续跑冷却。
+                            job.pendingCooldownMs = cooldownWaitMs;
+                            renderJobProgress(job);
                         } else if (cooldownWaitMs > 0) {
                             job.timer = setTimeout(dispatchNext, cooldownWaitMs);
                             startWaitCountdown(job, cooldownWaitMs, 'cooldown');
@@ -3811,6 +4349,8 @@
             const emptyRendered = plan.ids.some(id => !renderCommentForFriend(message, id).trim());
             if (emptyRendered) return alert(t('alertEmptyRenderedName'));
         }
+        // Spintax 任一组可能抽到空白分支时，整条留言会渲染成空白，必须在确认前拦截。
+        if (canRenderBlankSpintax(message)) return alert(t('alertNoMessage'));
         if (!window.g_sessionID) return alert(t('alertNoSessionId'));
         const sec = getDelaySec();
         const uncertainCount = includeUncertain ? plan.uncertainIds.size : 0;
@@ -3847,6 +4387,9 @@
             if (absent) lines.push(t('confirmAbsentCount', { n: absent }));
         }
         if (uncertainCount) lines.push(t('confirmUncertainWarn', { n: uncertainCount }));
+        if (plan.deferredByLimit > 0) {
+            lines.push(t('confirmBatchDeferred', { limit: getBatchLimit(), deferred: plan.deferredByLimit }));
+        }
         if (skipped) lines.push(t('confirmSkippedLine', { skipped }));
         lines.push(t('confirmStartQuestion'));
         if (!confirm(lines.join('\n'))) return;
@@ -3994,11 +4537,7 @@
                 injectUI();
                 return;
             }
-            $('#fp_lang_select').val(getLangPref());
-            $('#fp_jitter').prop('checked', prefs.jitter === true);
-            $('#fp_auto_cooldown').prop('checked', prefs.autoCooldown === true);
-            $('#fp_auto_select_open').prop('checked', prefs.autoSelectOnOpen === true);
-            updateDelayHint();
+            syncPrefsToUI(prefs);
         } else if (k === templatesKey) {
             refreshTemplateSelect();
         } else if (k === scoped(nameCacheKey)) {
@@ -4043,6 +4582,7 @@
         window.addEventListener('pagehide', () => {
             flushDraft();
             if (!_job) return;
+            _job.paused = false;
             _job.unloading = true;
             setJobStop(_job, 'stopPageHide');
             finishJob(_job);
