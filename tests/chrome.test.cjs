@@ -385,3 +385,81 @@ test('Chrome v3.2.0：折叠跨刷新记忆、批量上限 10 人、状态筛选
     await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 14, null, { timeout: 20000 });
     assert.match(await p.locator('#fp_progress_text').innerText(), /发送完毕/);
 });
+
+test('Chrome v3.3.0：发前读板 1d 跳过本人近期留言只发另一位，一键核验确认待核实记录', async t => {
+    const env = await environment(t);
+    const p = await env.open();
+    const pending = '12345000000000009';
+    const boardComment = (author, ts, text) => '<div class="commentthread_comment">' +
+        `<a class="commentthread_author_link" href="https://steamcommunity.com/profiles/${author}/">Renamed</a>` +
+        `<span class="commentthread_comment_timestamp" data-timestamp="${ts}">t</span>` +
+        `<div class="commentthread_comment_text">${text}</div></div>`;
+    const recent = Math.floor(Date.now() / 1000) - 600;
+    const ownBoard = boardComment(one, recent, 'offline message');
+    const pendingBoard = boardComment(one, recent, 'whatever');
+
+    // 种入一条「回执待核实」记录，真刷新后由 fp_failed_ids 读入
+    await p.evaluate(([id, reason]) => {
+        localStorage.setItem('fp_failed_ids', JSON.stringify([[id, reason]]));
+    }, [pending, '网络异常: timeout (可能已发送)']);
+    await p.reload();
+    await env.ready(p);
+
+    // 把 GET /comment/Profile/render/ 与 POST 分开：GET 只记录，POST 交回原桩
+    await p.evaluate(() => {
+        window.boardGets = [];
+        window.boardReplies = [];
+        const post = window.$J.ajax;
+        window.$J.ajax = function (opt) {
+            if (opt && opt.type === 'GET') {
+                const d = window.$J.Deferred();
+                window.boardGets.push(new URL(opt.url).pathname);
+                window.boardReplies.push(d);
+                return d.promise();
+            }
+            return post.apply(this, arguments);
+        };
+    });
+
+    await p.locator('#fp_delay').fill('1');
+    await p.locator('#fp_board_check').selectOption('1d');
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_ui_prefs).boardCheck), '1d');
+    await p.locator('#fp_select_all').click();
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.fp_selected_ids).length), 2);
+
+    // 第一位好友的留言板已有本人 1d 内留言 → 跳过，不写 fp_inflight、不发 POST
+    await p.locator('#fp_submit').click();
+    await p.waitForFunction(() => window.boardGets.length === 1, null, { timeout: 15000 });
+    assert.deepEqual(await p.evaluate(() => window.boardGets), ['/comment/Profile/render/' + id + '/-1/']);
+    await p.evaluate(html => boardReplies[0].resolve({ success: 1, comments_html: html, total_count: 6 }), ownBoard);
+    await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 1, null, { timeout: 15000 });
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.fp_sent_ids)), [id]);
+    assert.equal(await p.evaluate(a => localStorage.getItem('fp_inflight:' + a), one), null);
+    assert.match(await p.locator('#fp_status').innerText(), /留言板已有相同或近期留言（查最新6条：24h内已留跳过）/);
+
+    // 第二位好友的留言板为空 → 正常 POST
+    await p.waitForFunction(() => window.boardGets.length === 2, null, { timeout: 15000 });
+    assert.equal(await p.evaluate(() => window.boardGets[1]), '/comment/Profile/render/' + other + '/-1/');
+    await p.evaluate(() => boardReplies[1].resolve({ success: 1, comments_html: '', total_count: 0 }));
+    await p.waitForFunction(() => window.attempts.length === 1, null, { timeout: 15000 });
+    assert.deepEqual(await p.evaluate(() => window.attempts), [other]);
+    await p.evaluate(() => replies[0].resolve({ success: 1 }));
+    await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 2, null, { timeout: 15000 });
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.fp_sent_ids).sort()), [id, other].sort());
+
+    // 一键核验：最近 6 条命中本人 24h 内留言 → 从待核实转为已完成
+    await p.locator('#fp_view_failed').click();
+    const verify = p.locator('.fp-verify-uncertain');
+    await verify.waitFor({ timeout: 15000 });
+    assert.equal((await verify.innerText()).trim(), '🔍 一键核验待核实 1 条');
+    await verify.click();
+    await p.waitForFunction(() => window.boardGets.length === 3, null, { timeout: 15000 });
+    assert.equal(await p.evaluate(() => window.boardGets[2]), '/comment/Profile/render/' + pending + '/-1/');
+    assert.deepEqual(await p.evaluate(() => window.attempts), [other], '核验绝不发 POST');
+    await p.evaluate(html => boardReplies[2].resolve({ success: 1, comments_html: html, total_count: 6 }), pendingBoard);
+    await p.waitForFunction(() => JSON.parse(localStorage.fp_failed_ids).length === 0, null, { timeout: 15000 });
+    assert.equal(await p.evaluate(id => JSON.parse(localStorage.fp_sent_ids).includes(id), pending), true);
+    await p.waitForFunction(() => document.querySelector('.fp-row-resolved')?.textContent === '✓ 已确认送达', null, { timeout: 15000 });
+    assert.match(await p.locator('#fp_status').innerText(), /留言板已确认留言，标记为已完成/);
+    assert.equal(await p.locator('#fp_board_check').inputValue(), '1d');
+});

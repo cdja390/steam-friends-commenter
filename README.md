@@ -1,7 +1,7 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
 [![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-3.2.0-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.2.0)
+[![Version](https://img.shields.io/badge/version-3.3.0-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.3.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
 
@@ -9,7 +9,7 @@
 
 > **⚠️ 使用边界 / Intended Use**: 本脚本**仅限于好友间日常问候与祝福，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途**；详见 [免责声明 / DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)。
 
-> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)).
+> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, optional pre-send comment-board anti-duplicate reading (ordinary batch sends only — explicit single/batch retries bypass it), one-click verification of pending receipts, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)).
 
 ---
 
@@ -19,7 +19,7 @@
   * 按当前登录 Steam 账号独立保存工作选取、已完成记录、失败/待核实记录、排除名单、已知好友、选取方案与留言草稿（`localStorage` 按账号隔离；发送间隔、界面偏好与文案模板全局共享）。
   * 首次遇到旧版单账号数据时弹出归属确认，不会误将旧名单混入新账号。
 * **防重发与跨标签互斥锁**
-  * 同一账号在同一浏览器内通过 `navigator.locks`（或 `IndexedDB` 升级连接后备）保证同一时间仅有一个发送/修改批次运行，且多标签页间通过 `storage` 事件实时同步勾选与状态。
+  * 同一账号在同一浏览器内通过 `navigator.locks`（或 `IndexedDB` 升级连接后备）保证同一时间仅有一个发送/核验/修改批次运行：发送与核验都从开始一直持锁到队列收尾，中途不提前释放；多标签页间通过 `storage` 事件实时同步勾选与状态。
   * 每条请求派发前持久化在途收件人（`fp_inflight:<account>`）；页面刷新、关页或收到不明确回执（如网络超时、`5xx`、无明确原因的 `HTTP 403`）时记为 **「待核实（可能已发送）」**，后续普通发送与默认批量重试均自动跳过，防止重复刷屏。
   * 遇到连续两条不明回执或连续两条未识别服务器拒绝时自动暂停队列，并在日志旁提供 **`[打开留言区]` `[确认已送达]` `[单条补发]`** 原位快捷操作。
 * **安全默认与防误触边界**
@@ -29,6 +29,11 @@
   * **双语界面（简体中文 / English）**：支持自动检测 Steam 页面语言（`<html lang>` / `Steam_Language` Cookie，缺省时默认为简体中文），也可通过面板右上角下拉框（`自动 (中/EN)` / `简体中文` / `English`）实时切换，偏好全局保存并在多标签页间同步（切换时自动保留草稿与日志）。
   * **跨语言记录兼容**：内部状态判定（待核实、HTTP 429 限频、不可留言拒绝）同时识别中/英双语记录，切换界面语言不影响已有失败列表或防重复逻辑。
   * **繁体中文（zh-TW）回执兼容**：额外识别 `不允許…新增留言`、`此帳戶的設定不允許`、`該用戶的個人資料`、`過於頻繁`、`無法再次張貼`、`請先登入` / `登入已過期` 等繁体写法，界面语言自动检测仍只输出简体中文或英文。
+* **3.3.0 读板防重与一键核验**
+  * **发前读板防重（`#fp_board_check`）**：可选「同文案跳过 / 24h / 7d / 30d 内已留跳过」，发送每位好友前先读取其最近 6 条主页留言，命中即跳过且**不写 `fp_inflight`、不发 POST**；默认 `off` 不产生任何额外请求。
+  * **读板只在普通批量发送时生效**：单条补发（`[单条补发]` / 失败列表单条重试）与「全部重试」等显式重试**绕过**读板直接发送；读板命中的好友仍占用本批次名额（与真实发送一起计入「单次上限」），不会额外补位，剩余人数继续留到下一批。
+  * **读板结果的处理边界**：返回明确的 `403` 拒评时按「不可留言」写入失败记录（`FailedStore`，原因前缀 `HTTP 403`）；返回登录页/登录提示即暂停；其它读板失败（`5xx`、超时、无法识别的页面结构）一律保守跳过，不写已发/失败记录，连续两条自动暂停；暂停中读板成功会退回该好友，恢复后重新读板再发。
+  * **一键核验待核实（`.fp-verify-uncertain`）**：失败列表内一键逐条读取留言板，命中「本人 + 草稿文案」（30 天内，或时间戳未知）或「本人 + 最近 2 小时内的本人留言」即标记为已完成；含 Spintax `{A|B}` 的草稿按锚定整句的分支正则比对，未命中或读板失败原样保留；核验全程只读、复用暂停/中止/进度与跨标签锁（锁持有到队列收尾），并用「✅核验完毕」专属标题与桌面通知结束。
 * **3.2.0 交互升级**
   * **可折叠迷你栏**：标题栏右侧「收起 / 展开」按钮把模板、文案、快捷勾选、筛选、预览、日志与抽屉一并折叠，只留标题、状态胶囊、语言选择与进度条；偏好跨标签页同步，点击状态胶囊会自动展开。
   * **单次发送上限**：留言间隔行新增「单次上限」（`不限` / `10` / `20` / `30` / `50` / `100`），超限部分留在选取中等待下一批，间隔提示、发送确认与收尾日志都会注明剩余人数。
@@ -53,7 +58,7 @@
 ### 2. 安装入口
 * **Greasy Fork 一键安装（推荐）**：前往 [Greasy Fork (#609472)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B) 点击「安装此脚本」（或直接访问 [安装直链](https://update.greasyfork.org/scripts/609472/Steam%20%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B.user.js)）。
 * **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)（更新日志见 [CHANGELOG.md](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md)）
-* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.2.0）
+* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.3.0）
 * **GitHub Raw 直装**：直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
 
 ### 3. 从旧版（2.8.x / 2.9.0）迁移

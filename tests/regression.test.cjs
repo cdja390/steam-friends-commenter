@@ -35,11 +35,11 @@ test('元数据、独立开源署名、键名、UTF-8 与单文件入口', () =>
     assert.ok(script.includes('// @name         Steam 好友批量留言助手'));
     assert.ok(script.includes('// @namespace    https://github.com/cdja390/steam-friends-commenter'));
     assert.ok(script.includes('// @author       QALAN'));
-    assert.ok(script.includes('// @version      3.2.0'));
+    assert.ok(script.includes('// @version      3.3.0'));
     assert.ok(script.includes('// @license      MIT'));
     assert.ok(script.includes('// @match        https://steamcommunity.com/id/*/friends*'));
     assert.ok(script.includes('// @match        https://steamcommunity.com/profiles/*/friends*'));
-    assert.ok(script.includes('>v3.2.0</span>'));
+    assert.ok(script.includes('>v3.3.0</span>'));
     assert.ok(script.includes("'steam-friends-poster-failed'"));
     assert.equal(script.includes('\r') || script.charCodeAt(0) === 0xFEFF, false);
     assert.equal((script.match(/^\(function \(\) \{$/gm) || []).length, 1);

@@ -4,10 +4,10 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.2.0
+// @version      3.3.0
 // @license      MIT
-// @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、进度倒计时、防重复待核实及限频冷却续发。
-// @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, anti-duplicate receipt verification, templates, and rate-limit cooldown.
+// @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
+// @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
 // @homepageURL  https://github.com/cdja390/steam-friends-commenter
 // @supportURL   https://github.com/cdja390/steam-friends-commenter/issues
 // @match        https://steamcommunity.com/id/*/friends*
@@ -511,7 +511,34 @@
             notifyTitle: '发送结束后弹出桌面通知（首次开启需授权浏览器通知）',
             notifyDoneTitle: '好友留言已发送完毕',
             notifyStoppedTitle: '好友留言任务已停止',
-            notifyBody: '{label} · {stats}'
+            notifyBody: '{label} · {stats}',
+            boardCheckLabel: '发前读板',
+            boardCheckTitle: '发送前先读取对方最近 6 条留言，命中相同文案或近期已留言则跳过（每位好友请求数翻倍）',
+            boardCheckOptOff: '关闭发前读板防重',
+            boardCheckOptSame: '查最新6条：同文案跳过',
+            boardCheckOpt1d: '查最新6条：24h内已留跳过',
+            boardCheckOpt7d: '查最新6条：7天内已留跳过',
+            boardCheckOpt30d: '查最新6条：30天内已留跳过',
+            confirmBoardCheck: '发前读板防重已开启（{mode}）：每位好友发送前会先读取其最近 6 条留言，请求数翻倍。',
+            logBoardDupSkip: '{prefix} ⏭️ 留言板已有相同或近期留言（{mode}），已跳过本条',
+            logBoardReadErrSkip: '{prefix} ⚠️ 留言板读取失败，已跳过且未写入任何记录（连续两条会暂停）：{reason}',
+            stopBoardReadFailed: '已暂停，连续两条留言板读取失败，请稍后重试',
+            resolvedBoardDup: '⏭️ 读板判重跳过',
+            linkVerifyUncertain: '🔍 一键核验待核实 {n} 条',
+            confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录：逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n命中则标记为已完成，未命中保持待核实（无草稿文案时只按最近 2 小时内的本人留言兜底）。\n\n确定开始？',
+            logVerifyNone: '当前没有「回执待核实」记录可核验',
+            logStartVerify: '开始核验 {n} 条待核实记录',
+            logVerifyConfirmed: '{prefix} ✅ 留言板已确认留言，标记为已完成',
+            logVerifyNotFound: '{prefix} ⚠️ 最近 6 条中未找到，保持待核实（无草稿文案时仅认最近 2 小时内的本人留言）',
+            logVerifyReadErr: '{prefix} ⚠️ 留言板读取失败，保持待核实：{reason}',
+            boardReadFailed: '留言板读取失败（HTTP {status}，{hint}） {reason}',
+            boardLoginRequired: '留言板返回登录页，请先登录 Steam 后重试',
+            boardUnexpectedMarkup: '留言板返回了无法识别的页面内容，已保守跳过本条',
+            submitVerifying: '核验中',
+            titleVerifying: '[🔍核验中 {done}/{total}] {orig}',
+            jobDoneVerify: '核验完毕',
+            verifyDoneTitle: '✅ 好友留言核验完毕',
+            verifyTitleDone: '[✅核验完毕 {ok}/{total}] {orig}'
         },
         en: {
             headerTitle: 'Steam Friends Commenter',
@@ -876,7 +903,34 @@
             notifyTitle: 'Show a desktop notification when the batch finishes (browser permission required on first use)',
             notifyDoneTitle: 'Friend comments finished',
             notifyStoppedTitle: 'Friend comment task stopped',
-            notifyBody: '{label} · {stats}'
+            notifyBody: '{label} · {stats}',
+            boardCheckLabel: 'Board check',
+            boardCheckTitle: 'Read the latest 6 profile comments before each send and skip when the text matches or a comment was posted recently (doubles requests per friend)',
+            boardCheckOptOff: 'Board check: Off',
+            boardCheckOptSame: 'Skip if exact same in last 6',
+            boardCheckOpt1d: 'Skip if commented ≤24h',
+            boardCheckOpt7d: 'Skip if commented ≤7d',
+            boardCheckOpt30d: 'Skip if commented ≤30d',
+            confirmBoardCheck: 'Pre-send board check is ON ({mode}): the latest 6 comments are read before each friend, doubling the request count.',
+            logBoardDupSkip: '{prefix} ⏭️ Board already holds the same or a recent comment ({mode}); skipped',
+            logBoardReadErrSkip: '{prefix} ⚠️ Board read failed; skipped without writing any record (2 in a row will pause): {reason}',
+            stopBoardReadFailed: 'Paused after 2 consecutive board read failures; please retry later',
+            resolvedBoardDup: '⏭️ Skipped by board check',
+            linkVerifyUncertain: '🔍 Auto-verify {n} pending',
+            confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}.\nMatched items are marked completed; the rest stay pending (with no draft text only the last 2h of your own comments count).\n\nStart now?',
+            logVerifyNone: 'No pending-verification records to verify',
+            logStartVerify: 'Starting verification for {n} pending record(s)',
+            logVerifyConfirmed: '{prefix} ✅ Comment found on the board; marked completed',
+            logVerifyNotFound: '{prefix} ⚠️ Not found in the latest 6; kept pending (with no draft text only the last 2h of your own comments count)',
+            logVerifyReadErr: '{prefix} ⚠️ Board read failed; kept pending: {reason}',
+            boardReadFailed: 'Board read failed (HTTP {status}, {hint}) {reason}',
+            boardLoginRequired: 'The comment board returned a login page; sign in to Steam and retry',
+            boardUnexpectedMarkup: 'The comment board returned unrecognized markup; this item was skipped conservatively',
+            submitVerifying: 'Verifying',
+            titleVerifying: '[🔍Verifying {done}/{total}] {orig}',
+            jobDoneVerify: 'Verification finished',
+            verifyDoneTitle: '✅ Friend verification finished',
+            verifyTitleDone: '[✅Verified {ok}/{total}] {orig}'
         }
     };
 
@@ -912,6 +966,30 @@
         const $el = $('#fp_auto_select_open');
         if ($el.length) return $el.prop('checked') === true;
         return loadPrefs().autoSelectOnOpen === true;
+    }
+
+    const BOARD_CHECK_MODES = ['off', 'same', '1d', '7d', '30d'];
+    const BOARD_CHECK_OPTION_KEYS = {
+        off: 'boardCheckOptOff',
+        same: 'boardCheckOptSame',
+        '1d': 'boardCheckOpt1d',
+        '7d': 'boardCheckOpt7d',
+        '30d': 'boardCheckOpt30d'
+    };
+
+    function sanitizeBoardCheck(v) {
+        const mode = String(v == null ? '' : v);
+        return BOARD_CHECK_MODES.includes(mode) ? mode : 'off';
+    }
+
+    function getBoardCheckMode() {
+        const $el = $('#fp_board_check');
+        if ($el.length) return sanitizeBoardCheck($el.val());
+        return sanitizeBoardCheck(loadPrefs().boardCheck);
+    }
+
+    function boardCheckModeLabel(mode) {
+        return t(BOARD_CHECK_OPTION_KEYS[sanitizeBoardCheck(mode)]);
     }
 
     function getBatchLimit() {
@@ -2013,6 +2091,45 @@
         });
     }
 
+    function escapeRegExp(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    /* 核验用：Spintax 草稿无法预测实际抽到的分支，把 {A|B} 展开成锚定整句的正则，
+       只在「本人 + 整句命中」时确认；分支数或长度超限直接放弃（退回保守时间窗）。 */
+    function buildSpintaxMatcher(template, steamID) {
+        const name = friendNameById(steamID, false);
+        const resolved = String(template || '')
+            .replace(/\{name(?:\|([^}]{0,30}))?\}/g, (full, fallback) => {
+                if (name) return name;
+                return fallback === undefined ? '' : String(fallback);
+            })
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!resolved || resolved.length > 600) return null;
+        const groups = resolved.match(/\{[^{}|]+(?:\|[^{}|]+)+\}/g);
+        if (!groups || groups.length > 12) return null;
+        let source = '';
+        let cursor = 0;
+        for (const group of groups) {
+            const at = resolved.indexOf(group, cursor);
+            if (at < 0) return null;
+            const branches = group.slice(1, -1).split('|')
+                .map(part => part.replace(/\s+/g, ' ').trim())
+                .filter(Boolean);
+            if (!branches.length) return null;
+            source += escapeRegExp(resolved.slice(cursor, at)) +
+                '(?:' + branches.map(escapeRegExp).join('|') + ')';
+            cursor = at + group.length;
+        }
+        source += escapeRegExp(resolved.slice(cursor));
+        try {
+            return new RegExp('^' + source + '$');
+        } catch {
+            return null;
+        }
+    }
+
     function updateCharCount() {
         const $hint = $('#fp_char_hint');
         if (!$hint.length) return;
@@ -2561,6 +2678,7 @@
         $('#fp_auto_cooldown').prop('checked', p.autoCooldown === true);
         $('#fp_notify').prop('checked', p.desktopNotify === true);
         $('#fp_auto_select_open').prop('checked', p.autoSelectOnOpen === true);
+        $('#fp_board_check').val(sanitizeBoardCheck(p.boardCheck));
         const $gui = $('#fp_poster_gui');
         if ($gui.length) {
             const wantCollapsed = p.collapsed === true;
@@ -2653,7 +2771,7 @@
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.2.0</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.3.0</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -2713,6 +2831,12 @@
                 <label class="fp-check-label" title="${escapeHtml(t('notifyTitle'))}">
                     <input id="fp_notify" type="checkbox"${prefs.desktopNotify ? ' checked' : ''}>${escapeHtml(t('notifyLabel'))}
                 </label>
+                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('boardCheckLabel'))}</span>
+                <select id="fp_board_check" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('boardCheckTitle'))}">
+                    ${BOARD_CHECK_MODES.map((m) =>
+                        `<option value="${m}"${sanitizeBoardCheck(prefs.boardCheck) === m ? ' selected' : ''}>${escapeHtml(boardCheckModeLabel(m))}</option>`
+                    ).join('')}
+                </select>
                 <span id="fp_delay_hint" style="color:#8ed621; font-size:11px;"></span>
             </div>
             <div class="fp-row">
@@ -2929,6 +3053,11 @@
                 try { Promise.resolve(Notification.requestPermission()).catch(() => {}); } catch { /* ignore */ }
             }
         });
+        $('#fp_board_check').on('change', function () {
+            const mode = sanitizeBoardCheck(this.value);
+            if (String(this.value) !== mode) $(this).val(mode);
+            savePrefs({ boardCheck: mode });
+        });
         $('#fp_filter_bar').on('click', '.fp-filter-btn', function (e) {
             e.preventDefault();
             setActiveFilter($(this).attr('data-filter'));
@@ -3010,7 +3139,7 @@
             });
             const label = s.stopReasonKey
                 ? t(s.stopReasonKey)
-                : (s.stopReason || t(s.kind === 'send' ? 'jobDoneSend' : 'jobDoneRetry'));
+                : (s.stopReason || t(jobDoneKey(s.kind)));
             if (prevProgressVisible) {
                 const pct = s.total ? Math.round((s.done / s.total) * 100) : 100;
                 $('#fp_progress_wrap').show();
@@ -3020,6 +3149,8 @@
             if (_titlePatched) {
                 if (s.stopped) {
                     setDocumentTitle(t(s.aborted ? 'titleAborted' : 'titlePaused', { orig: _origTitle }));
+                } else if (s.kind === 'verify') {
+                    setDocumentTitle(t('verifyTitleDone', { ok: s.success, total: s.total, orig: _origTitle }));
                 } else {
                     setDocumentTitle(t('titleDone', { ok: s.success, total: s.total, orig: _origTitle }));
                 }
@@ -3110,6 +3241,13 @@
             $optIn.prop('checked', false);
             retryAllFailed(includeUncertain);
         }));
+
+        /* 一键核验「回执待核实」：只读留言板，命中即标记已完成。
+           必须 return 队列 Promise，withProgressLock 才会把跨标签锁持有到 finishJob。 */
+        $(document).on('click', '.fp-verify-uncertain', whenIdle(function (e) {
+            e.preventDefault();
+            return prepareVerifyUncertain();
+        }, true));
 
         /* 全部跳过（不含不允许添加留言） */
         $(document).on('click', '.fp-skip-all-failed', whenIdle(function (e) {
@@ -3302,6 +3440,156 @@
             || /cannot post again|無法再次張貼/i.test(s);
     }
 
+    /* ══════════════════════════════════════════
+       5a. 同源留言板读取（离线模板解析，绝不挂载到 document）
+    ══════════════════════════════════════════ */
+    function parseProfileComments(html) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = String(html || '');
+        const comments = [];
+        for (const el of tpl.content.querySelectorAll('.commentthread_comment')) {
+            let authorSteamId64 = '';
+            const miniEl = el.querySelector('.commentthread_author_link[data-miniprofile]');
+            const mp = miniEl ? String(miniEl.getAttribute('data-miniprofile') || '').trim() : '';
+            if (/^[1-9]\d{0,9}$/.test(mp) && Number(mp) <= 4294967295) {
+                authorSteamId64 = String(76561197960265728n + BigInt(mp));
+            }
+            if (!authorSteamId64) {
+                // 只信任作者链接：留言正文里粘贴的 /profiles/<id> 绝不能被当成作者。
+                const linkEl = el.querySelector('.commentthread_author_link[href]');
+                const href = linkEl ? String(linkEl.getAttribute('href') || '') : '';
+                const match = /\/profiles\/(\d{17})(?:[/?#]|$)/.exec(href);
+                if (match) authorSteamId64 = match[1];
+            }
+            const tsEl = el.querySelector('.commentthread_comment_timestamp');
+            const timestamp = Number(tsEl?.getAttribute('data-timestamp') || 0) || 0;
+            let text = '';
+            const textEl = el.querySelector('.commentthread_comment_text');
+            if (textEl) {
+                const clone = textEl.cloneNode(true);
+                clone.querySelectorAll('script, style').forEach(node => node.remove());
+                clone.querySelectorAll('br').forEach(node => node.replaceWith(' '));
+                text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+            }
+            comments.push({ authorSteamId64, timestamp, text });
+        }
+        return comments;
+    }
+
+    /* 留言板 HTML 自身出现登录表单 / 登录提示，说明会话已失效，必须按 auth 处理。 */
+    function boardLoginMarkup(text) {
+        const s = String(text || '');
+        return /please log in|\blog in to view\b|必須先登入|請先登入|尚未登入|请先登录/i.test(s) ||
+            /<form\b[^>]*(?:\bid=["']login_?form["']|\baction=["']\/login(?:[/?"']))/i.test(s);
+    }
+
+    function classifyBoardFetch(res, xhr, textStatus) {
+        const finalUrl = String(xhr?.getResponseHeader?.('X-Final-URL') || '');
+        const loginRedirect = /\/login(?:[/?#]|$)/i.test(finalUrl);
+        if (res && isPostSuccess(res) && typeof res.comments_html === 'string' &&
+            (!xhr || (Number(xhr.status) || 0) === 200)) {
+            const comments = parseProfileComments(res.comments_html);
+            const totalCount = Number(res.total_count) || 0;
+            // 解析不到留言时绝不当作「空留言板」：先判登录页，再判可疑标记，一律保守跳过。
+            if (!comments.length) {
+                if (boardLoginMarkup(res.comments_html)) {
+                    return { ok: false, state: 'auth', reason: t('boardLoginRequired') };
+                }
+                if (totalCount > 0 ||
+                    (res.comments_html.trim().length > 0 && !/commentthread/i.test(res.comments_html))) {
+                    return { ok: false, state: 'error', reason: t('boardUnexpectedMarkup') };
+                }
+            }
+            return { ok: true, comments, totalCount };
+        }
+        const status = xhr ? Number(xhr.status) || 0 : 200;
+        const rawResponse = typeof xhr?.responseText === 'string' ? xhr.responseText.trim() : '';
+        const htmlResponse = /<(?:!doctype|html|head|body)\b/i.test(rawResponse);
+        let body = xhr ? xhr.responseJSON : res;
+        if (!body && rawResponse) {
+            if (rawResponse.startsWith('{')) {
+                try { body = JSON.parse(rawResponse); } catch { /* 使用 HTTP 状态 */ }
+            } else if (rawResponse.length < 2000 && !htmlResponse) {
+                body = rawResponse;
+            }
+        }
+        const detail = postErrorText(body);
+        const fallbackUnknown = t('unknownError');
+        const reason = detail || (xhr && String(xhr.statusText || textStatus || '')) || fallbackUnknown;
+        if (status === 429) return { ok: false, state: 'rate', reason: t('rate429Reason', { reason }) };
+        if (isRateLimitedError(reason)) return { ok: false, state: 'rate', reason };
+        if (status === 401) return { ok: false, state: 'auth', reason: `HTTP 401 ${reason}` };
+        const loginPage = loginRedirect || (xhr && (/^https?:\/\/steamcommunity\.com\/login(?:[/?#]|$)/i.test(xhr.responseURL || '') ||
+            /<form\b[^>]*(?:\bid=["']login_?form["']|\baction=["']\/login(?:[/?"']))/i.test(xhr.responseText || '')));
+        const loginError = /请先登录|請先登入|您必須(?:先)?登入|必須先登入|尚未登录|尚未登入|登录(?:状态)?已过期|登入(?:狀態)?已過期|please log in|\blog in to view\b|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i.test(detail);
+        if (status === 403) {
+            const statusDetail = `HTTP 403 ${reason}`;
+            if (loginPage || loginError) return { ok: false, state: 'auth', reason: statusDetail };
+            if (mentionsSendingAccount(detail) && isCommentNotAllowedError(detail)) {
+                return { ok: false, state: 'auth', reason: statusDetail };
+            }
+            if (isCommentNotAllowedError(detail, true)) return { ok: false, state: 'denied', reason: statusDetail };
+            return { ok: false, state: 'error', reason: statusDetail };
+        }
+        if (loginPage || loginError) return { ok: false, state: 'auth', reason };
+        return {
+            ok: false,
+            state: 'error',
+            reason: t('boardReadFailed', {
+                status,
+                hint: textStatus || t('uncertainFallbackHint'),
+                reason
+            })
+        };
+    }
+
+    function fetchProfileComments(steamID, count = 6, onSettled) {
+        let response, failedXhr, failureType;
+        const settle = () => {
+            if (typeof onSettled !== 'function') return;
+            let classified;
+            try {
+                classified = classifyBoardFetch(response, failedXhr, failureType);
+            } catch {
+                classified = { ok: false, state: 'error', reason: t('unknownError') };
+            }
+            onSettled(classified);
+        };
+        try {
+            $.ajax({
+                url: `https://steamcommunity.com/comment/Profile/render/${steamID}/-1/`,
+                type: 'GET', dataType: 'json', timeout: 25000,
+                data: { start: 0, count }
+            }).done((data) => {
+                response = data;
+            }).fail((xhr, textStatus) => {
+                failedXhr = xhr;
+                failureType = textStatus;
+            }).always(settle);
+        } catch {
+            settle();
+        }
+    }
+
+    /* 发前读板判重：同一作者 + 相同文案，或落在指定时间窗内。 */
+    function findDuplicateComment(comments, ownAccount, mode, renderedText) {
+        const own = (comments || []).filter(c => c && c.authorSteamId64 === ownAccount);
+        if (!own.length) return null;
+        if (mode === 'same') {
+            const target = String(renderedText || '').replace(/\s+/g, ' ').trim();
+            return own.find(c => c.text === target) || null;
+        }
+        const winSec = mode === '1d' ? 86400 : mode === '7d' ? 604800 : mode === '30d' ? 2592000 : 0;
+        if (!winSec) return null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        return own.find(c => {
+            if (!(c.timestamp > 0)) return false;
+            const age = nowSec - c.timestamp;
+            // 允许 5 分钟时钟偏差，把「略未来」的时间戳仍算作近期留言。
+            return age <= winSec && age >= -300;
+        }) || null;
+    }
+
     function computePostingPlan(kind, candidates = null, includeUncertain = false) {
         const selected = kind === 'send' ? Store.load() : null;
         const failed = FailedStore.load();
@@ -3349,6 +3637,16 @@
             .map(([key, count]) => t('skipItem', { label: labels[key], count })).join(t('skipJoiner'));
     }
 
+    function jobVerbText(kind) {
+        if (kind === 'verify') return t('submitVerifying');
+        return t(kind === 'send' ? 'submitSending' : 'submitRetrying');
+    }
+
+    function jobDoneKey(kind) {
+        if (kind === 'verify') return 'jobDoneVerify';
+        return kind === 'send' ? 'jobDoneSend' : 'jobDoneRetry';
+    }
+
     function renderJobProgress(job) {
         const $wrap = $('#fp_progress_wrap');
         if (!$wrap.length || !job) return;
@@ -3370,15 +3668,15 @@
         }
         if (!job.paused && remainItems > 0) status += t('progressEta', { dur: formatDuration(etaSec) });
         $('#fp_progress_text').text(status);
-        $('#fp_submit').find('span').text(`${t(job.kind === 'send' ? 'submitSending' : 'submitRetrying')} (${job.index}/${total})…`);
+        $('#fp_submit').find('span').text(`${jobVerbText(job.kind)} (${job.index}/${total})…`);
         setDocumentTitle(job.paused
             ? t('titlePausedByUser', { orig: _origTitle })
-            : t('titlePosting', { done: job.index, total, orig: _origTitle }));
+            : t(job.kind === 'verify' ? 'titleVerifying' : 'titlePosting', { done: job.index, total, orig: _origTitle }));
     }
 
     function setPostingUI(on, kind, job = null) {
         $('#fp_submit').prop('disabled', on).find('span').text(on
-            ? `${t(kind === 'send' ? 'submitSending' : 'submitRetrying')}${job ? ` (${job.index}/${job.ids.length})` : ''}…`
+            ? `${jobVerbText(kind)}${job ? ` (${job.index}/${job.ids.length})` : ''}…`
             : t('submitSend'));
         $('#fp_abort').prop('disabled', !on).css({
             opacity: on ? '1' : '0.45', pointerEvents: on ? 'auto' : 'none', cursor: on ? 'pointer' : 'default'
@@ -3394,7 +3692,7 @@
             '#fp_scheme_select, #fp_scheme_name, #fp_scheme_save, #fp_scheme_load, #fp_scheme_exclude, #fp_scheme_del, ' +
             '#fp_save_exclude, #fp_clear_exclude, ' +
             '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_clear_msg, #fp_preview_btn, ' +
-            '#fp_batch_limit, #fp_notify, ' +
+            '#fp_batch_limit, #fp_notify, #fp_board_check, ' +
             '#fp_jitter, #fp_auto_cooldown, #fp_auto_select_open'
         ).prop('disabled', on);
         if (on && job) renderJobProgress(job);
@@ -3683,7 +3981,7 @@
         });
         const label = job.stopReasonKey
             ? t(job.stopReasonKey)
-            : (job.stopReason || t(job.kind === 'send' ? 'jobDoneSend' : 'jobDoneRetry'));
+            : (job.stopReason || t(jobDoneKey(job.kind)));
         _lastJobSummary = {
             kind: job.kind,
             done: job.index,
@@ -3710,13 +4008,19 @@
         }
         if (job.stopReason || job.stopReasonKey) {
             setDocumentTitle(t(job.aborted ? 'titleAborted' : 'titlePaused', { orig: _origTitle }));
+        } else if (job.kind === 'verify') {
+            setDocumentTitle(t('verifyTitleDone', { ok: job.success, total: job.ids.length, orig: _origTitle }));
         } else {
             setDocumentTitle(t('titleDone', { ok: job.success, total: job.ids.length, orig: _origTitle }));
         }
         if (!job.unloading && loadPrefs().desktopNotify === true &&
             typeof window.Notification === 'function' && Notification.permission === 'granted') {
             try {
-                new Notification(t((job.stopReason || job.stopReasonKey) ? 'notifyStoppedTitle' : 'notifyDoneTitle'), {
+                const stopped = !!(job.stopReason || job.stopReasonKey);
+                const title = stopped
+                    ? t('notifyStoppedTitle')
+                    : (job.kind === 'verify' ? t('verifyDoneTitle') : t('notifyDoneTitle'));
+                new Notification(title, {
                     body: t('notifyBody', { label, stats })
                 });
             } catch { /* 桌面通知失败不影响发送结果 */ }
@@ -3893,6 +4197,7 @@
         const job = {
             kind, ids: plan.ids, uncertainIds: plan.uncertainIds, index: 0,
             account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
+            consecutiveBoardErr: 0,
             inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
             aborted: false, unloading: false, stopReasonKey: '', stopReason: '', success: 0, denied: 0, rejected: 0, uncertain: 0, skipped: 0,
             deferredByLimit: plan.deferredByLimit || 0, batchLimit: getBatchLimit(),
@@ -3926,6 +4231,206 @@
             }
         };
 
+        /* 写入在途保护并发出 POST：只有通过（或未开启）发前读板才会走到这里。 */
+        function dispatchCommentPost(id, renderedComment, fallbackSession) {
+            const sid = window.g_sessionID || fallbackSession;
+            if (!sid || currentAccount() !== job.account) {
+                job.index--;
+                setJobStop(job, 'stopAccountChanged');
+                finishJob(job);
+                return;
+            }
+            const pendingKey = 'fp_inflight:' + job.account;
+            try {
+                localStorage.setItem(pendingKey, id);
+            } catch {
+                job.index--;
+                setJobStop(job, 'stopInflightWrite');
+                finishJob(job);
+                return;
+            }
+            job.inFlight = true;
+            renderJobProgress(job);
+            let response, failedXhr, failureType;
+            try {
+                $.ajax({
+                    url: `https://steamcommunity.com/comment/Profile/post/${id}/-1/`,
+                    type: 'POST', dataType: 'json', timeout: 25000,
+                    data: { comment: renderedComment, count: 6, sessionid: sid }
+                }).done((data) => {
+                    response = data;
+                }).fail((xhr, textStatus) => {
+                    failedXhr = xhr;
+                    failureType = textStatus;
+                }).always(() => {
+                    if (_job !== job) return;
+                    job.inFlight = false;
+                    let cooldownWaitMs = 0;
+                    try {
+                        const classified = classifyPost(response, failedXhr, failureType);
+                        if (classified.state === 'rate' && isAutoCooldownEnabled() && !job.stopReason && job.consecutiveRate === 0) {
+                            job.consecutiveRate = 1;
+                            job.consecutiveUncertain = 0;
+                            const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
+                            FailedStore.add(id, classified.reason + priorWarning);
+                            job.index--;
+                            localStorage.removeItem(pendingKey);
+                            updateCounter();
+                            cooldownWaitMs = RATE_COOLDOWN_SEC * 1000;
+                            appendLog(t('logCooldownWait', {
+                                idx: job.index + 1,
+                                total: job.ids.length,
+                                link: idLink(id),
+                                sec: RATE_COOLDOWN_SEC
+                            }));
+                        } else {
+                            if (classified.state === 'rate') job.consecutiveRate++;
+                            handlePostResult(job, id, classified);
+                            localStorage.removeItem(pendingKey);
+                            updateCounter();
+                        }
+                    } catch {
+                        setJobStop(job, 'stopReceiptSave');
+                    }
+                    if (job.stopReason || job.index === job.ids.length) {
+                        finishJob(job);
+                    } else if (job.paused) {
+                        // 暂停期间不排程下一批；恢复时按是否有冷却剩余决定立即派发或续跑冷却。
+                        job.pendingCooldownMs = cooldownWaitMs;
+                        renderJobProgress(job);
+                    } else if (cooldownWaitMs > 0) {
+                        job.timer = setTimeout(dispatchNext, cooldownWaitMs);
+                        startWaitCountdown(job, cooldownWaitMs, 'cooldown');
+                    } else {
+                        const delayMs = computeNextDelayMs();
+                        job.timer = setTimeout(dispatchNext, delayMs);
+                        startWaitCountdown(job, delayMs, 'interval');
+                    }
+                });
+            } catch {
+                job.inFlight = false;
+                setJobStop(job, 'stopCatchUncertain');
+                try {
+                    handlePostResult(job, id, { state: 'uncertain', reason: t('uncertainCatchReason') });
+                    localStorage.removeItem(pendingKey);
+                } finally { finishJob(job); }
+            }
+        }
+
+        /* 读板回调的统一收尾：停止 / 完成 / 暂停 / 排程下一间隔。 */
+        function afterBoardSettle() {
+            if (_job !== job) return;
+            job.inFlight = false;
+            if (job.stopReason || job.index >= job.ids.length) {
+                finishJob(job);
+                return;
+            }
+            if (job.paused) {
+                renderJobProgress(job);
+                return;
+            }
+            const delayMs = computeNextDelayMs();
+            job.timer = setTimeout(dispatchNext, delayMs);
+            startWaitCountdown(job, delayMs, 'interval');
+        }
+
+        /* 发前读板结果：命中重复直接记为已完成，读板失败绝不写任何记录。 */
+        function onBoardFetched(id, renderedComment, boardRes) {
+            if (_job !== job) return;
+            if (job.stopReason) {
+                job.inFlight = false;
+                finishJob(job);
+                return;
+            }
+            const prefix = `${job.index}/${job.ids.length} | ${idLink(id)}`;
+            const mode = getBoardCheckMode();
+            if (boardRes.ok) {
+                job.consecutiveBoardErr = 0;
+                const duplicate = findDuplicateComment(boardRes.comments, job.account, mode, renderedComment);
+                if (duplicate) {
+                    job.consecutiveRate = 0;
+                    let saved = true;
+                    // 先写已完成、再清失败记录：写入失败时绝不抹掉待核实的回执。
+                    try {
+                        SentStore.add(id);
+                        FailedStore.remove(id);
+                    } catch {
+                        saved = false;
+                        setJobStop(job, 'stopReceiptSave');
+                    }
+                    if (saved) {
+                        markFailedRowResolved(id, t('resolvedBoardDup'));
+                        job.skipped++;
+                        appendLog(t('logBoardDupSkip', { prefix, mode: boardCheckModeLabel(mode) }));
+                    }
+                    try { updateCounter(); } catch { /* 计数刷新失败不影响收尾 */ }
+                    afterBoardSettle();
+                    return;
+                }
+                if (job.paused) {
+                    // 暂停期间绝不写入在途记录：退回本条，点「继续」后重新读板再发。
+                    job.index--;
+                    job.inFlight = false;
+                    renderJobProgress(job);
+                    return;
+                }
+                dispatchCommentPost(id, renderedComment);
+                return;
+            }
+            if (boardRes.state === 'rate') {
+                job.consecutiveRate++;
+                if (isAutoCooldownEnabled() && job.consecutiveRate === 1 && !job.stopReason) {
+                    job.index--;
+                    appendLog(t('logCooldownWait', {
+                        idx: job.index + 1,
+                        total: job.ids.length,
+                        link: idLink(id),
+                        sec: RATE_COOLDOWN_SEC
+                    }));
+                    job.inFlight = false;
+                    if (job.paused) {
+                        job.pendingCooldownMs = RATE_COOLDOWN_SEC * 1000;
+                        renderJobProgress(job);
+                        return;
+                    }
+                    job.timer = setTimeout(dispatchNext, RATE_COOLDOWN_SEC * 1000);
+                    startWaitCountdown(job, RATE_COOLDOWN_SEC * 1000, 'cooldown');
+                    return;
+                }
+                job.rejected++;
+                setJobStop(job, job.consecutiveRate >= 2 ? 'stopRateRetry' : 'stopRateFirst');
+                appendLog(`${prefix} ❌ ${escapeHtml(boardRes.reason)}`);
+                afterBoardSettle();
+                return;
+            }
+            if (boardRes.state === 'auth') {
+                job.rejected++;
+                setJobStop(job, 'stopAuth');
+                appendLog(t('logPostAuth', { prefix, reason: escapeHtml(boardRes.reason) }));
+                afterBoardSettle();
+                return;
+            }
+            if (boardRes.state === 'denied') {
+                const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
+                FailedStore.add(id, boardRes.reason + priorWarning);
+                job.denied++;
+                appendLog(t('logPostDenied', {
+                    prefix,
+                    reason: escapeHtml(boardRes.reason),
+                    prior: escapeHtml(priorWarning)
+                }));
+                updateCounter();
+                afterBoardSettle();
+                return;
+            }
+            // 读板失败：保守跳过，不写 SentStore / FailedStore，连续两条即暂停。
+            job.skipped++;
+            job.consecutiveBoardErr++;
+            appendLog(t('logBoardReadErrSkip', { prefix, reason: escapeHtml(boardRes.reason) }));
+            if (job.consecutiveBoardErr >= 2) setJobStop(job, 'stopBoardReadFailed');
+            afterBoardSettle();
+        }
+
         function sendNext() {
             while (!job.stopReason && job.index < job.ids.length) {
                 const id = job.ids[job.index];
@@ -3952,85 +4457,205 @@
                     renderJobProgress(job);
                     continue;
                 }
-                const pendingKey = 'fp_inflight:' + job.account;
-                try {
-                    localStorage.setItem(pendingKey, id);
-                } catch {
-                    job.index--;
-                    setJobStop(job, 'stopInflightWrite');
-                    break;
+                // 3.3.0 发前读板防重：先读对方最近 6 条留言，命中即跳过，绝不写 fp_inflight。
+                if (job.kind === 'send' && getBoardCheckMode() !== 'off') {
+                    job.inFlight = true;
+                    renderJobProgress(job);
+                    fetchProfileComments(id, 6, (boardRes) => onBoardFetched(id, renderedComment, boardRes));
+                    return;
                 }
-                job.inFlight = true;
-                renderJobProgress(job);
-                let response, failedXhr, failureType;
-                try {
-                    $.ajax({
-                        url: `https://steamcommunity.com/comment/Profile/post/${id}/-1/`,
-                        type: 'POST', dataType: 'json', timeout: 25000,
-                        data: { comment: renderedComment, count: 6, sessionid: sid }
-                    }).done((data) => {
-                        response = data;
-                    }).fail((xhr, textStatus) => {
-                        failedXhr = xhr;
-                        failureType = textStatus;
-                    }).always(() => {
-                        if (_job !== job) return;
-                        job.inFlight = false;
-                        let cooldownWaitMs = 0;
-                        try {
-                            const classified = classifyPost(response, failedXhr, failureType);
-                            if (classified.state === 'rate' && isAutoCooldownEnabled() && !job.stopReason && job.consecutiveRate === 0) {
-                                job.consecutiveRate = 1;
-                                job.consecutiveUncertain = 0;
-                                const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
-                                FailedStore.add(id, classified.reason + priorWarning);
-                                job.index--;
-                                localStorage.removeItem(pendingKey);
-                                updateCounter();
-                                cooldownWaitMs = RATE_COOLDOWN_SEC * 1000;
-                                appendLog(t('logCooldownWait', {
-                                    idx: job.index + 1,
-                                    total: job.ids.length,
-                                    link: idLink(id),
-                                    sec: RATE_COOLDOWN_SEC
-                                }));
-                            } else {
-                                if (classified.state === 'rate') job.consecutiveRate++;
-                                handlePostResult(job, id, classified);
-                                localStorage.removeItem(pendingKey);
-                                updateCounter();
-                            }
-                        } catch {
-                            setJobStop(job, 'stopReceiptSave');
-                        }
-                        if (job.stopReason || job.index === job.ids.length) {
-                            finishJob(job);
-                        } else if (job.paused) {
-                            // 暂停期间不排程下一批；恢复时按是否有冷却剩余决定立即派发或续跑冷却。
-                            job.pendingCooldownMs = cooldownWaitMs;
-                            renderJobProgress(job);
-                        } else if (cooldownWaitMs > 0) {
-                            job.timer = setTimeout(dispatchNext, cooldownWaitMs);
-                            startWaitCountdown(job, cooldownWaitMs, 'cooldown');
-                        } else {
-                            const delayMs = computeNextDelayMs();
-                            job.timer = setTimeout(dispatchNext, delayMs);
-                            startWaitCountdown(job, delayMs, 'interval');
-                        }
-                    });
-                } catch {
-                    job.inFlight = false;
-                    setJobStop(job, 'stopCatchUncertain');
-                    try {
-                        handlePostResult(job, id, { state: 'uncertain', reason: t('uncertainCatchReason') });
-                        localStorage.removeItem(pendingKey);
-                    } finally { finishJob(job); }
-                }
+                dispatchCommentPost(id, renderedComment, sid);
                 return;
             }
             finishJob(job);
         }
         dispatchNext();
+        return finished;
+    }
+
+    /* ══════════════════════════════════════════
+       6b. 一键核验「回执待核实」：只读留言板，绝不发 POST
+    ══════════════════════════════════════════ */
+    function queueVerify(ids) {
+        if (_posting || !ids.length) return;
+        cancelRestore();
+        let release;
+        const finished = new Promise(resolve => { release = resolve; });
+        const job = {
+            kind: 'verify', ids, uncertainIds: new Set(), index: 0,
+            account: dataAccount, release, consecutiveUncertain: 0, consecutiveRate: 0, consecutiveRejected: 0,
+            consecutiveBoardErr: 0,
+            inFlight: false, timer: null, tickTimer: null, waitMode: '', waitRemainSec: 0,
+            aborted: false, unloading: false, stopReasonKey: '', stopReason: '', success: 0, denied: 0, rejected: 0, uncertain: 0, skipped: 0,
+            deferredByLimit: 0, batchLimit: getBatchLimit(),
+            paused: false, pendingCooldownMs: 0, resumeDispatch: null
+        };
+        _lastJobSummary = null;
+        _postingLockLang = _uiLang || resolveLang();
+        _job = job;
+        _posting = true;
+        setPostingUI(true, 'verify', job);
+        // 草稿可含 {name}（按好友渲染后精确比对）；Spintax 用锚定整句的分支正则比对；
+        // 两者都不成立时才退回「最近 2 小时内本人留言」的时间窗兜底。
+        const draft = ($('#fp_textarea').val() || '').trim();
+        const normalizedDraft = draft.replace(/\s+/g, ' ');
+        const spintaxDraft = hasSpintax(draft);
+        const canMatchDraft = !!normalizedDraft && !spintaxDraft;
+
+        function dispatchNextVerify() {
+            if (_job !== job) return;
+            clearJobTimers(job);
+            try { sendNextVerify(); } catch {
+                if (_job !== job) return;
+                setJobStop(job, 'stopQueueStorageRead');
+                finishJob(job);
+            }
+        }
+
+        job.resumeDispatch = () => {
+            if (_job !== job) return;
+            const ms = job.pendingCooldownMs;
+            job.pendingCooldownMs = 0;
+            if (ms > 0) {
+                job.timer = setTimeout(dispatchNextVerify, ms);
+                startWaitCountdown(job, ms, 'cooldown');
+            } else {
+                dispatchNextVerify();
+            }
+        };
+
+        function afterVerifySettle() {
+            if (_job !== job) return;
+            job.inFlight = false;
+            if (job.stopReason || job.index >= job.ids.length) {
+                finishJob(job);
+                return;
+            }
+            if (job.paused) {
+                renderJobProgress(job);
+                return;
+            }
+            const delayMs = computeNextDelayMs();
+            job.timer = setTimeout(dispatchNextVerify, delayMs);
+            startWaitCountdown(job, delayMs, 'interval');
+        }
+
+        function onVerifyFetched(id, boardRes) {
+            if (_job !== job) return;
+            if (job.stopReason) {
+                job.inFlight = false;
+                finishJob(job);
+                return;
+            }
+            const prefix = `${job.index}/${job.ids.length} | ${idLink(id)}`;
+            if (boardRes.ok) {
+                job.consecutiveBoardErr = 0;
+                // 读板成功即视为限频已解除：429 → ok → 429 会重新开始冷却，而不是直接中止。
+                job.consecutiveRate = 0;
+                const expectedText = canMatchDraft
+                    ? renderCommentForFriend(draft, id).replace(/\s+/g, ' ').trim()
+                    : '';
+                const branchMatcher = spintaxDraft ? buildSpintaxMatcher(draft, id) : null;
+                const nowSec = Math.floor(Date.now() / 1000);
+                const matched = (boardRes.comments || []).find(c => {
+                    if (!c || c.authorSteamId64 !== job.account) return false;
+                    // 空文案的留言无法比对，绝不能据此确认已送达。
+                    if (!c.text) return false;
+                    const age = c.timestamp > 0 ? nowSec - c.timestamp : 0;
+                    // 精确命中只认 30 天内的回执（无时间戳时按未知处理），避免多年前的同文案误判。
+                    const exactWindow = c.timestamp === 0 || (age >= -300 && age <= 30 * 86400);
+                    if (expectedText && exactWindow && c.text === expectedText) return true;
+                    if (branchMatcher && exactWindow && branchMatcher.test(c.text)) return true;
+                    if (!(c.timestamp > 0)) return false;
+                    // 兜底时间窗收紧到 2 小时：昨天的无关留言不得清掉待核实记录。
+                    return age >= -300 && age <= 7200;
+                });
+                if (matched) {
+                    let saved = true;
+                    // 先写已完成、再清失败记录：写入失败时绝不抹掉待核实的回执。
+                    try {
+                        SentStore.add(id);
+                        FailedStore.remove(id);
+                    } catch {
+                        saved = false;
+                        setJobStop(job, 'stopReceiptSave');
+                    }
+                    if (saved) {
+                        markFailedRowResolved(id, t('resolvedConfirmed'));
+                        job.success++;
+                        appendLog(t('logVerifyConfirmed', { prefix }));
+                    }
+                } else {
+                    job.uncertain++;
+                    appendLog(t('logVerifyNotFound', { prefix }));
+                }
+                try { updateCounter(); } catch { /* 计数刷新失败不影响收尾 */ }
+                afterVerifySettle();
+                return;
+            }
+            if (boardRes.state === 'rate') {
+                job.consecutiveRate++;
+                if (isAutoCooldownEnabled() && job.consecutiveRate === 1 && !job.stopReason) {
+                    job.index--;
+                    appendLog(t('logCooldownWait', {
+                        idx: job.index + 1,
+                        total: job.ids.length,
+                        link: idLink(id),
+                        sec: RATE_COOLDOWN_SEC
+                    }));
+                    job.inFlight = false;
+                    if (job.paused) {
+                        job.pendingCooldownMs = RATE_COOLDOWN_SEC * 1000;
+                        renderJobProgress(job);
+                        return;
+                    }
+                    job.timer = setTimeout(dispatchNextVerify, RATE_COOLDOWN_SEC * 1000);
+                    startWaitCountdown(job, RATE_COOLDOWN_SEC * 1000, 'cooldown');
+                    return;
+                }
+                job.rejected++;
+                setJobStop(job, job.consecutiveRate >= 2 ? 'stopRateRetry' : 'stopRateFirst');
+                appendLog(`${prefix} ❌ ${escapeHtml(boardRes.reason)}`);
+                afterVerifySettle();
+                return;
+            }
+            if (boardRes.state === 'auth') {
+                job.rejected++;
+                setJobStop(job, 'stopAuth');
+                appendLog(t('logPostAuth', { prefix, reason: escapeHtml(boardRes.reason) }));
+                afterVerifySettle();
+                return;
+            }
+            // 读板失败 / 拒评：保持 FailedStore 原样，连续两条即暂停。
+            job.uncertain++;
+            job.consecutiveBoardErr++;
+            appendLog(t('logVerifyReadErr', { prefix, reason: escapeHtml(boardRes.reason) }));
+            if (job.consecutiveBoardErr >= 2) setJobStop(job, 'stopBoardReadFailed');
+            afterVerifySettle();
+        }
+
+        function sendNextVerify() {
+            while (!job.stopReason && job.index < job.ids.length) {
+                const id = job.ids[job.index];
+                if (currentAccount() !== job.account) {
+                    setJobStop(job, 'stopAccountChanged');
+                    break;
+                }
+                job.index++;
+                if (!isSteamId64(id)) {
+                    job.skipped++;
+                    renderJobProgress(job);
+                    continue;
+                }
+                job.inFlight = true;
+                renderJobProgress(job);
+                fetchProfileComments(id, 6, (boardRes) => onVerifyFetched(id, boardRes));
+                return;
+            }
+            finishJob(job);
+        }
+
+        dispatchNextVerify();
         return finished;
     }
 
@@ -4293,7 +4918,10 @@
         if (actionable.length > 0) {
             const possible = computePostingPlan('retry').uncertainIds.size;
             const optIn = possible ? `<label><input type="checkbox" class="fp-include-uncertain">${escapeHtml(t('includeUncertainLabel', { n: possible }))}</label> ` : '';
-            appendLog(`<span class="fp-retry-controls">${optIn}<a href="#" class="fp-retry-all-failed" style="color:#ffa;margin-right:12px;">${escapeHtml(t('linkRetryAll'))}</a></span>
+            const verifyLink = possible
+                ? `<a href="#" class="fp-verify-uncertain" style="color:#66c0f4;margin-right:12px;">${escapeHtml(t('linkVerifyUncertain', { n: possible }))}</a>`
+                : '';
+            appendLog(`<span class="fp-retry-controls">${optIn}<a href="#" class="fp-retry-all-failed" style="color:#ffa;margin-right:12px;">${escapeHtml(t('linkRetryAll'))}</a>${verifyLink}</span>
                        <a href="#" class="fp-skip-all-failed" style="color:#f66;">${escapeHtml(t('linkSkipAll'))}</a>`);
             for (const [id, reason] of actionable) {
                 const safeId = escapeHtml(id);
@@ -4385,6 +5013,10 @@
             const visible = new Set(allFriendIds());
             const absent = plan.ids.filter(id => !visible.has(id)).length;
             if (absent) lines.push(t('confirmAbsentCount', { n: absent }));
+            const boardMode = getBoardCheckMode();
+            if (boardMode !== 'off') {
+                lines.push(t('confirmBoardCheck', { mode: boardCheckModeLabel(boardMode) }));
+            }
         }
         if (uncertainCount) lines.push(t('confirmUncertainWarn', { n: uncertainCount }));
         if (plan.deferredByLimit > 0) {
@@ -4401,6 +5033,27 @@
 
     function retryAllFailed(includeUncertain = false) {
         preparePosts('retry', null, includeUncertain);
+    }
+
+    /* 一键核验：只读取留言板，不需要留言文案，也不写入任何在途记录。 */
+    function prepareVerifyUncertain() {
+        if (_posting) return alert(t('alertAlreadyPosting'));
+        if (!isFriendsPage()) return alert(t('alertNotFriendsPage'));
+        const ids = [...computePostingPlan('retry', null, true).uncertainIds];
+        if (!ids.length) {
+            appendLog(t('logVerifyNone'));
+            return;
+        }
+        const sec = getDelaySec();
+        const lines = [t('confirmVerifyUncertain', {
+            n: ids.length,
+            sec,
+            est: waitEstimate(ids.length, sec)
+        })];
+        if (!confirm(lines.join('\n'))) return;
+        if (!accountMatches() || !isFriendsPage()) return alert(t('alertContextChangedBeforeStart'));
+        appendLog(t('logStartVerify', { n: ids.length }));
+        return queueVerify(ids);
     }
 
     function startPosting() {

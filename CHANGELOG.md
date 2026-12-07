@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.3.0] - 2026-12-07
+
+### Added & Changed
+- **同源留言板读取（`parseProfileComments()` / `classifyBoardFetch()` / `fetchProfileComments()`）**：
+  - 新增 `GET https://steamcommunity.com/comment/Profile/render/<steamID>/-1/`（`start: 0` / `count: 6`，25s 超时）读取好友最近 6 条主页留言。
+  - 解析严格在 `document.createElement('template')` 中离线完成，**绝不挂载到 document**：作者优先按 `.commentthread_author_link[data-miniprofile]` 换算 SteamID64，回退仅解析 `.commentthread_author_link[href]` 的 `/profiles/<17位>/` 链接（绝不从留言正文链接误判作者）；时间戳取 `data-timestamp`；正文克隆后剥离 `script` / `style`、`<br>` 转空格并归一化空白。
+  - `classifyBoardFetch()` 复用 `classifyPost()` 的 HTTP 状态、`rawResponse` JSON 解析、`postErrorText`、登录页/登录失效（含 `X-Final-URL`、`Please log in`、`您必須先登入`）与 `isCommentNotAllowedError` 规则，对 `total_count > 0` 但未解析出留言或异常标记的响应保守判为 `error`，输出 `rate` / `auth` / `denied` / `error` 四态。
+- **发前读板防重（`#fp_board_check`）**：
+  - 留言间隔行新增「发前读板」下拉：`关闭发前读板防重` / `查最新6条：同文案跳过` / `24h内已留跳过` / `7天内已留跳过` / `30天内已留跳过`，默认 `off`（不额外发请求），持久化在 `fp_ui_prefs.boardCheck`，发送期间禁用并跨标签同步。
+  - 开启后 `sendNext()` 在写入 `fp_inflight:<account>` 与 `POST /comment/Profile/post/` **之前**先读板：命中同文案或时间窗内已留言则 `SentStore.add` + `FailedStore.remove` + 标记「读板判重跳过」，全程不发 POST、不占用在途记录；未命中才进入原发送流程。
+  - 读板失败保守处理：`error` 只计跳过、**不写 `SentStore` / `FailedStore`**，连续两条即暂停（`stopBoardReadFailed`）；`rate` 沿用 65s 自动冷却续发（关闭冷却则首条即暂停）；`auth` 立即暂停；`denied` 记为不可留言。暂停期间读板成功会回退 `job.index`，恢复后重新读板再发，绝不在暂停中派发。
+  - 发送确认弹窗新增读板提示行（明确「请求数翻倍」）。
+- **一键核验「回执待核实」（`.fp-verify-uncertain`）**：
+  - 失败列表的 `.fp-retry-controls` 内新增「🔍 一键核验待核实 N 条」，复用 `_posting` / `_job` / 跨标签锁 / `#fp_pause` / `#fp_abort` / 进度条 / `document.title`（`[🔍核验中 X/Y]`）/ `setPostingUI`（`核验中`）/ 桌面通知。
+  - 逐条只读留言板（全程持有跨标签锁至队列收尾）：非空留言命中「本人 + 30 天内草稿精确匹配（含 Spintax 整句分支比对）」或「草稿为空时本人 + 2 小时内留言」即先写 `SentStore.add` 再移除 `FailedStore.remove`（写盘失败时保守保留待核实记录），并标记「已确认送达」；未命中或读板失败**原样保留**待核实记录，连续两条读板失败自动暂停；核验全程不发任何 POST，且拥有专属 `[✅核验完毕]` 标题与桌面通知。
+
 ## [3.2.0] - 2026-12-07
 
 ### Added & Changed
