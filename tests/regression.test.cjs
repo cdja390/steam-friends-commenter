@@ -35,11 +35,11 @@ test('元数据、独立开源署名、键名、UTF-8 与单文件入口', () =>
     assert.ok(script.includes('// @name         Steam 好友批量留言助手'));
     assert.ok(script.includes('// @namespace    https://github.com/cdja390/steam-friends-commenter'));
     assert.ok(script.includes('// @author       QALAN'));
-    assert.ok(script.includes('// @version      3.4.0'));
+    assert.ok(script.includes('// @version      3.4.1'));
     assert.ok(script.includes('// @license      MIT'));
     assert.ok(script.includes('// @match        https://steamcommunity.com/id/*/friends*'));
     assert.ok(script.includes('// @match        https://steamcommunity.com/profiles/*/friends*'));
-    assert.ok(script.includes('>v3.4.0</span>'));
+    assert.ok(script.includes('>v3.4.1</span>'));
     assert.ok(script.includes("'steam-friends-poster-failed'"));
     assert.equal(script.includes('\r') || script.charCodeAt(0) === 0xFEFF, false);
     assert.equal((script.match(/^\(function \(\) \{$/gm) || []).length, 1);
@@ -466,10 +466,10 @@ test('SPA 导航不拆在途面板，任务结束再清理，返回后只启动�
     f.requests[1].ok();
 });
 
-test('错误文本、状态文字、异常标识均按文本显示，脚本自己的操作链接可用', async t => {
+test('错误文本、状态文字按文本显示，篡改链接的好友 ID 无效，脚本自己的操作链接可用', async t => {
     const odd = '"<&>fixture';
     const note = '<em data-fixture-marker>note</em>';
-    const f = await fixture(t, { selected: [A, B], failed: [[odd, note]] });
+    const f = await fixture(t, { selected: [A, B] });
     f.click('#fp_submit');
     f.requests[0].ok({ success: 0, error: '&lt;em data-fixture-marker&gt;reason&lt;/em&gt;<br>next' });
     await f.advance(4000);
@@ -479,9 +479,9 @@ test('错误文本、状态文字、异常标识均按文本显示，脚本自�
     assert.ok(f.txt('#fp_status').includes(note));
     f.click('#fp_view_failed');
     assert.equal(f.find('#fp_status [data-fixture-marker]'), null);
-    assert.ok(f.txt('#fp_status').includes(odd));
-    const oddLink = [...f.doc.querySelectorAll('.fp-retry-one')].find(link => link.dataset.id === odd);
-    f.click(oddLink);
+    const tampered = f.find(`.fp-retry-one[data-id="${B}"]`);
+    tampered.dataset.id = odd;
+    f.click(tampered);
     assert.equal(f.requests.length, 2);
     assert.ok(f.find(`#fp_status a[href="https://steamcommunity.com/profiles/${A}"]`));
     f.click(`.fp-retry-one[data-id="${A}"]`);

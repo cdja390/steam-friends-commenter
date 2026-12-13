@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { receipt } = require('./fixture.cjs');
 function resolveModule(subpath, fallbackSubpath) {
     const rootCandidate = path.resolve(__dirname, '../node_modules', subpath);
     if (fs.existsSync(rootCandidate)) return rootCandidate;
@@ -398,10 +399,11 @@ test('Chrome v3.3.0：发前读板 1d 跳过本人近期留言只发另一位，
     const ownBoard = boardComment(one, recent, 'offline message');
     const pendingBoard = boardComment(one, recent, 'offline message');
 
-    // 种入一条「回执待核实」记录，真刷新后由 fp_failed_ids 读入
-    await p.evaluate(([id, reason]) => {
+    // 模拟本地派发后刷新，待核实记录与本次凭据均保留。
+    await p.evaluate(([id, reason, attempt]) => {
         localStorage.setItem('fp_failed_ids', JSON.stringify([[id, reason]]));
-    }, [pending, '网络异常: timeout (可能已发送)']);
+        localStorage.setItem('fp_receipt:' + window.g_steamID + ':' + id, JSON.stringify(attempt));
+    }, [pending, '网络异常: timeout (可能已发送)', receipt('offline message', recent)]);
     await p.reload();
     await env.ready(p);
 
@@ -447,7 +449,7 @@ test('Chrome v3.3.0：发前读板 1d 跳过本人近期留言只发另一位，
     await p.waitForFunction(() => JSON.parse(localStorage.fp_sent_ids).length === 2, null, { timeout: 15000 });
     assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.fp_sent_ids).sort()), [id, other].sort());
 
-    // 一键核验：最近 6 条命中本人 24h 内留言 → 从待核实转为已完成
+    // 同一作者、同一收件人、实际派发时间及正文均匹配。
     await p.locator('#fp_view_failed').click();
     const verify = p.locator('.fp-verify-uncertain');
     await verify.waitFor({ timeout: 15000 });
@@ -562,4 +564,68 @@ test('Chrome v3.4.0：好友资料与标签模板跨刷新保留，空草稿混�
     await cardB.locator('.fp-card-edit-btn').click();
     assert.equal(await modal.locator('#fp_pm_tags').inputValue(), tag);
     assert.equal(await modal.locator('.fp-outgoing-preview').textContent(), 'Thanks, HiddenFriend!');
+});
+
+test('Chrome 双页：甲读板时乙取消并排除，甲不写入在途记录或 POST，勾选同步清空', async t => {
+    const { open } = await environment(t);
+    const a = await open();
+    await a.locator('#fp_select_online').click();
+    const b = await open();
+    await b.waitForSelector('.friend_block_v2.selected');
+    await a.evaluate(() => {
+        window.writes = [];
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) {
+            if (/^fp_(inflight|receipt):/.test(k)) writes.push(k);
+            return original.call(this, k, v);
+        };
+    });
+    await a.locator('#fp_board_check').selectOption('same');
+    await a.locator('#fp_submit').click();
+    await a.waitForFunction(() => replies.length === 1);
+    assert.equal(await a.evaluate(() => lastPayloads[0].count), 6);
+    await b.evaluate(() => {
+        document.querySelector('#fp_unselect_visible').click();
+        document.querySelector('#fp_save_exclude').click();
+    });
+    await a.waitForFunction(target => localStorage.fp_selected_ids === '[]' &&
+        JSON.parse(localStorage.fp_excluded_ids || '[]').includes(target), id);
+    await a.evaluate(() => { replies[0].resolve({ success: 1, comments_html: '', total_count: 0 }); });
+    assert.deepEqual(await a.evaluate(() => [writes, replies.length, document.querySelector('#fp_submit').disabled]),
+        [[], 1, false]);
+    assert.equal(await a.locator('.friend_block_v2.selected').count(), 0);
+    assert.equal(await a.evaluate(() => localStorage.fp_selected_ids), '[]');
+});
+
+test('Chrome Web Locks：拒评写入失败后无需关页即可在另一页发送，正常 POST 期间仍持锁', async t => {
+    const { open } = await environment(t);
+    const a = await open();
+    await a.locator('#fp_select_online').click();
+    const b = await open();
+    await a.locator('#fp_board_check').selectOption('same');
+    await a.locator('#fp_submit').click();
+    await a.waitForFunction(() => replies.length === 1);
+    await a.evaluate(() => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+            if (key === 'fp_failed_ids') throw new DOMException('Quota', 'QuotaExceededError');
+            return original.call(this, key, value);
+        };
+        try {
+            replies[0].reject({ status: 403, responseJSON: { error: '此帐户的设置不允许添加留言' } }, 'error');
+        } finally {
+            Storage.prototype.setItem = original;
+        }
+    });
+    assert.equal(await a.locator('#fp_submit').isDisabled(), false);
+    await b.waitForFunction(async () => !(await navigator.locks.query()).held.some(x => x.name.startsWith('fp:posting:')));
+    await b.locator('#fp_board_check').selectOption('same');
+    await b.locator('#fp_submit').click();
+    await b.waitForFunction(() => replies.length === 1);
+    await b.evaluate(() => { replies[0].resolve({ success: 1, comments_html: '', total_count: 0 }); });
+    assert.equal(await b.evaluate(() => lastPayloads[1].comment), 'offline message');
+    assert.equal(await b.evaluate(async () =>
+        (await navigator.locks.query()).held.some(x => x.name === 'fp:posting:' + g_steamID)), true);
+    await b.evaluate(() => { replies[1].resolve({ success: 1 }); });
+    await a.waitForFunction(async () => !(await navigator.locks.query()).held.some(x => x.name.startsWith('fp:posting:')));
 });

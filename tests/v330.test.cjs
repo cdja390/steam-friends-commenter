@@ -4,7 +4,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture, A, B, C, D, rate, unknown } = require('./fixture.cjs');
+const { fixture, seedReceipts, A, B, C, D, rate, unknown } = require('./fixture.cjs');
 
 const cjk = /[\u4e00-\u9fff]/;
 const DAY = 86400;
@@ -481,8 +481,10 @@ test('在途 GET 中止：GET 返回后干净收尾，零 POST 零 fp_inflight',
 /* ══════════════════════════════════════════
    7. 一键核验「回执待核实」
    ══════════════════════════════════════════ */
-test('一键核验：有待核实即可见、无需草稿文案，2h 内命中与草稿精确命中都标记完成', async t => {
+test('一键核验按派发记录匹配，空草稿可确认，早于派发的同文案保留待核实', async t => {
     const f = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(f, [A], 'whatever', 3600);
+    seedReceipts(f, [B]);
     const gets = board(f);
     f.$('#fp_textarea').val('');
     f.click('#fp_view_failed');
@@ -497,7 +499,7 @@ test('一键核验：有待核实即可见、无需草稿文案，2h 内命中�
     assert.equal(f.requests.length, 0, '核验只读留言板，绝不发 POST');
     assert.match(f.txt('#fp_status'), /开始核验 2 条待核实记录/);
 
-    // A：无草稿文案，靠 2 小时内的本人留言确认
+    // A 的本人留言与派发记录一致，当前草稿为空。
     gets[0].ok(own(f.w.g_steamID, 'whatever', ago(3600)));
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
     assert.deepEqual(f.read('fp_failed_ids'), [[B, unknown]]);
@@ -506,7 +508,7 @@ test('一键核验：有待核实即可见、无需草稿文案，2h 内命中�
     assert.equal(f.w.localStorage.getItem(inflightKey(f)), null);
 
     await f.advance(4000);
-    // B：无草稿文案时超出 2 小时的本人留言不算命中，保持待核实
+    // B 的同文案早于该次派发。
     gets[1].ok(own(f.w.g_steamID, 'offline fixture', ago(5 * DAY)));
     assert.deepEqual(f.read('fp_failed_ids'), [[B, unknown]]);
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
@@ -515,8 +517,9 @@ test('一键核验：有待核实即可见、无需草稿文案，2h 内命中�
     assert.equal(f.requests.length, 0);
     assert.equal(f.find('#fp_submit').disabled, false);
 
-    // 草稿精确命中：留言早于 2 小时，但文案与草稿完全一致 → 标记完成
+    // 几天后核验仍可根据这次派发时间确认。
     const g = await fixture(t, { selected: [], cards: [D], failed: [[D, unknown]] });
+    seedReceipts(g, [D], 'offline fixture', 5 * DAY);
     const ggets = board(g);
     assert.equal(g.find('#fp_textarea').value, 'offline fixture');
     g.click('#fp_view_failed');
@@ -537,6 +540,7 @@ test('一键核验：有待核实即可见、无需草稿文案，2h 内命中�
 
 test('一键核验：最近 6 条未命中或读板失败都保持待核实，连续两条失败即暂停', async t => {
     const f = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(f, [A, B]);
     const gets = board(f);
     f.click('#fp_view_failed');
     f.click('.fp-verify-uncertain');
@@ -548,7 +552,7 @@ test('一键核验：最近 6 条未命中或读板失败都保持待核实，�
     assert.match(f.txt('#fp_status'), /最近 6 条中未找到，保持待核实/);
 
     await f.advance(4000);
-    // B：本人留言超出 2 小时且与草稿不同 → 保持待核实
+    // B 的历史留言与派发的内容和时间均不符。
     gets[1].ok(own(f.w.g_steamID, 'older message', ago(3 * DAY)));
     assert.deepEqual(f.read('fp_failed_ids'), [[A, unknown], [B, unknown]]);
     assert.deepEqual(f.read('fp_sent_ids'), []);
@@ -556,6 +560,7 @@ test('一键核验：最近 6 条未命中或读板失败都保持待核实，�
 
     // 读板失败：保持待核实，连续两条暂停
     const g = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(g, [A, B]);
     const ggets = board(g);
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
@@ -572,6 +577,7 @@ test('一键核验：最近 6 条未命中或读板失败都保持待核实，�
 
 test('一键核验队列支持暂停 / 继续 / 中止', async t => {
     const f = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(f, [A, B]);
     const gets = board(f);
     f.click('#fp_view_failed');
     f.click('.fp-verify-uncertain');
@@ -593,6 +599,7 @@ test('一键核验队列支持暂停 / 继续 / 中止', async t => {
 
     // 中止：当前 GET 返回后收尾，不确认也不继续
     const g = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(g, [A, B]);
     const ggets = board(g);
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
@@ -613,6 +620,7 @@ test('英文界面：读板选项、确认框、跳过/失败日志与一键核�
         selected: [A, B], cards: [A, B], failed: [[C, 'Pending verification (may already be sent)']],
         beforeBoot: w => { w.document.documentElement.lang = 'en'; }
     });
+    seedReceipts(f, [C], 'hello');
     const gets = board(f);
     assert.equal(f.find('#fp_poster_gui').getAttribute('data-lang'), 'en');
     assert.equal(f.find('#fp_board_check').value, 'off');
@@ -702,6 +710,7 @@ test('作者解析：正文里的 /profiles/<本人> 链接不算作者，缺文
 
     // 核验：缺 .commentthread_comment_text 的近期本人留言（时间戳在 2h 内）也不得确认
     const g = await fixture(t, { selected: [], cards: [C], failed: [[C, unknown]] });
+    seedReceipts(g, [C]);
     const ggets = board(g);
     g.$('#fp_textarea').val('');
     g.click('#fp_view_failed');
@@ -714,20 +723,21 @@ test('作者解析：正文里的 /profiles/<本人> 链接不算作者，缺文
     assert.match(g.txt('#fp_status'), /最近 6 条中未找到，保持待核实/);
 });
 
-/* High #1b + Other #5a：核验时间窗收紧到 2h，多行草稿归一，Spintax 整句分支比对。 */
-test('核验时间窗：空草稿下 23 小时前的留言不确认，多行草稿归一确认，Spintax 只认整句分支', async t => {
-    // A：空草稿 + 23 小时前的本人留言 → 兜底窗口只有 2 小时，必须保持待核实
+test('核验以实际派发文案为准，拒绝更早的同文案，归一多行空格并要求分支整句一致', async t => {
+    // A：空草稿时更早的同文案不能作为本次凭据。
     const f = await fixture(t, { selected: [], cards: [A], failed: [[A, unknown]] });
+    seedReceipts(f, [A], 'yesterday greeting');
     const fgets = board(f);
     f.$('#fp_textarea').val('');
     f.click('#fp_view_failed');
     f.click('.fp-verify-uncertain');
-    fgets[0].ok(own(f.w.g_steamID, 'yesterday greeting', ago(23 * 3600)));
-    assert.deepEqual(f.read('fp_failed_ids'), [[A, unknown]], '23 小时前的无关留言不得清掉待核实');
+    fgets[0].ok(own(f.w.g_steamID, 'yesterday greeting', ago(30 * 60)));
+    assert.deepEqual(f.read('fp_failed_ids'), [[A, unknown]], '派发前的同文案不得清掉待核实');
     assert.deepEqual(f.read('fp_sent_ids'), []);
 
-    // B：多行草稿 'hello\n world' → 归一为 'hello world' 与留言板整句一致 → 确认（即使早于 2 小时）
+    // B：实际发出的多行正文与板上相同时间的内容匹配。
     const g = await fixture(t, { selected: [], cards: [B], failed: [[B, unknown]] });
+    seedReceipts(g, [B], 'hello\n world', 5 * DAY);
     const ggets = board(g);
     g.$('#fp_textarea').val('hello\n world').trigger('input');
     g.click('#fp_view_failed');
@@ -737,8 +747,9 @@ test('核验时间窗：空草稿下 23 小时前的留言不确认，多行草�
     assert.deepEqual(g.read('fp_sent_ids'), [B]);
     assert.equal(g.txt(`.fp-fail-row[data-id="${B}"] .fp-row-resolved`).trim(), '✓ 已确认送达');
 
-    // C：Spintax 草稿 {hi|hello} friend → 命中任一分支整句即确认；整句不符或超出 2h 的无关留言不确认
+    // C、D：两次都派发 hello friend，仅精确内容可匹配。
     const h = await fixture(t, { selected: [], cards: [C, D], failed: [[C, unknown], [D, unknown]] });
+    seedReceipts(h, [C, D], 'hello friend', 5 * DAY);
     const hgets = board(h);
     h.$('#fp_textarea').val('{hi|hello} friend').trigger('input');
     h.click('#fp_view_failed');
@@ -746,7 +757,7 @@ test('核验时间窗：空草稿下 23 小时前的留言不确认，多行草�
     hgets[0].ok(own(h.w.g_steamID, 'hello friend', ago(5 * DAY)));
     assert.deepEqual(h.read('fp_sent_ids'), [C], 'Spintax 分支整句命中必须确认');
     await h.advance(4000);
-    // 整句不匹配（多了感叹号）且早于 2 小时 → 不得确认
+    // 多了感叹号的留言不得确认。
     hgets[1].ok(own(h.w.g_steamID, 'hello friend!', ago(5 * DAY)));
     assert.deepEqual(h.read('fp_failed_ids'), [[D, unknown]], '非整句命中不得确认');
     assert.deepEqual(h.read('fp_sent_ids'), [C]);
@@ -759,6 +770,7 @@ test('跨标签锁：一键核验从点击到 finishJob 全程持有 fp:posting 
         selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]],
         beforeBoot: w => { locks = installLocks(w); }
     });
+    seedReceipts(f, [A, B]);
     const gets = board(f);
     const lockName = 'fp:posting:' + f.w.g_steamID;
     assert.equal(locks.held.has(lockName), false);
@@ -823,6 +835,7 @@ test('存储写入失败：读板判重与核验确认都先写 SentStore，失�
 
     // B：核验确认时 SentStore 写入失败
     const g = await fixture(t, { selected: [], cards: [B], failed: [[B, unknown]] });
+    seedReceipts(g, [B]);
     const ggets = board(g);
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
@@ -910,6 +923,7 @@ test('读板结构异常：无法识别标记 / total_count>0 但解析为空都
 /* Other #5b + Other #7：429 → 命中 → 429 重新冷却；核验专属完成标题与通知。 */
 test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中止，完成时用核验专属标题与通知', async t => {
     const f = await fixture(t, { selected: [], cards: [A, B], failed: [[A, unknown], [B, unknown]] });
+    seedReceipts(f, [A, B]);
     const gets = board(f);
     f.find('#fp_auto_cooldown').checked = true;
     f.$('#fp_auto_cooldown').trigger('change');
@@ -949,6 +963,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
             w.Notification.permission = 'granted';
         }
     });
+    seedReceipts(g, [C]);
     const ggets = board(g);
     g.click('#fp_view_failed');
     g.click('.fp-verify-uncertain');
@@ -969,6 +984,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
             w.Notification.permission = 'granted';
         }
     });
+    seedReceipts(h, [D]);
     const hgets = board(h);
     h.click('#fp_view_failed');
     h.click('.fp-verify-uncertain');
@@ -980,6 +996,7 @@ test('核验冷却：429 → 命中 → 下一位 429 重新冷却而不是中�
 
     // 任务期间另一标签页切到英文：收尾重刷面板时标题仍用核验专属文案
     const k = await fixture(t, { selected: [], cards: [A], failed: [[A, unknown]] });
+    seedReceipts(k, [A]);
     const kgets = board(k);
     k.click('#fp_view_failed');
     k.click('.fp-verify-uncertain');

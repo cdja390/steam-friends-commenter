@@ -1,7 +1,7 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
 [![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-3.4.0-66c0f4.svg)](CHANGELOG.md#340---2026-12-07)
+[![Version](https://img.shields.io/badge/version-3.4.1-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md#341---2026-12-13)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
 
@@ -20,7 +20,8 @@
   * 首次遇到旧版单账号数据时弹出归属确认，不会误将旧名单混入新账号。
 * **防重发与跨标签互斥锁**
   * 同一账号在同一浏览器内通过 `navigator.locks`（或 `IndexedDB` 升级连接后备）保证同一时间仅有一个发送/核验/修改批次运行：发送与核验都从开始一直持锁到队列收尾，中途不提前释放；多标签页间通过 `storage` 事件实时同步勾选与状态。
-  * 每条请求派发前持久化在途收件人（`fp_inflight:<account>`）；页面刷新、关页或收到不明确回执（如网络超时、`5xx`、无明确原因的 `HTTP 403`）时记为 **「待核实（可能已发送）」**，后续普通发送与默认批量重试均自动跳过，防止重复刷屏。
+  * 派发前，脚本按账号和好友保存实际正文的校验值与时间（`fp_receipt:<account>:<id>`），并用原有的 `fp_inflight:<account>` 记录在途好友。任何一项写入失败都会暂停发送。校验记录不含正文原文，也不会写入失败 JSON。
+  * 页面中断或回执不明确时，该好友会进入「待核实」。普通发送和默认批量重试会跳过这类好友。若手动补发遭到明确拒绝，先前的待核实记录仍保留。
   * 遇到连续两条不明回执或连续两条未识别服务器拒绝时自动暂停队列，并在日志旁提供 **`[打开留言区]` `[确认已送达]` `[单条补发]`** 原位快捷操作。
 * **安全默认与防误触边界**
   * 首次安装默认**保持空选取且不强制打开 Steam 管理模式**（避免误操作）；点击面板「全选 / 仅选在线 / 反选」或页面「管理好友」即可开始勾选，如需打开空白页自动全选，可在「方案与维护」抽屉中勾选「打开页面无选取时自动全选」。
@@ -35,19 +36,20 @@
   * 在「方案与维护」抽屉管理标签绑定及优先级，或导出好友资料、规则和模板的 JSON 备份。备份含私密备注。导入合并到当前账号，优先保留导入资料（共最多 2500 条），采用备份中标签的相对优先级，保留已有同名模板。导入文件上限为 5 MB，补充的模板最多保留 5000 字符。
   * **EN**: Edit profiles from the pencil on each card and combine status, tag, and keyword filters. Custom messages take priority over tag templates and the global draft. `{alias}` uses your public salutation or the friend's public nickname. Private notes stay out of outgoing comments and are included in profile backups.
 * **3.3.0 读板防重与一键核验**
-  * **发前读板防重（`#fp_board_check`）**：可选「同文案跳过 / 24h / 7d / 30d 内已留跳过」，发送每位好友前先读取其最近 6 条主页留言，命中即跳过且**不写 `fp_inflight`、不发 POST**；默认 `off` 不产生任何额外请求。
+  * **发前读板防重**可选「同文案跳过」或按 24 小时、7 天、30 天查重，默认关闭。开启后，脚本会读取好友最近 6 条主页留言，读板成功后再次核对名单。此时已取消勾选、已排除或不再符合条件的好友不会收到本次留言。已发出的请求无法撤回。
   * **读板只在普通批量发送时生效**：单条补发（`[单条补发]` / 失败列表单条重试）与「全部重试」等显式重试**绕过**读板直接发送；读板命中的好友仍占用本批次名额（与真实发送一起计入「单次上限」），不会额外补位，剩余人数继续留到下一批。
-  * **读板结果的处理边界**：返回明确的 `403` 拒评时按「不可留言」写入失败记录（`FailedStore`，原因前缀 `HTTP 403`）；返回登录页/登录提示即暂停；其它读板失败（`5xx`、超时、无法识别的页面结构）一律保守跳过，不写已发/失败记录，连续两条自动暂停；暂停中读板成功会退回该好友，恢复后重新读板再发。
-  * **一键核验待核实（`.fp-verify-uncertain`）**：失败列表内逐条读取留言板，按每位好友的实际话术精确比对本人留言（30 天内或时间戳未知）。含 Spintax `{A|B}` 时按整句分支比对，无法比对、未命中或读板失败时保留待核实。仅在好友没有可用话术时，按最近 2 小时内的本人留言确认。核验全程只读，复用暂停、中止、进度与跨标签锁，并以「✅核验完毕」标题与桌面通知结束。
+  * **读板出错时**，明确拒评的 `403` 记为「不可留言」，登录失效会暂停发送。遇到超时、`5xx` 或整页结构无法识别时跳过该好友，连续两次失败会暂停。部分留言可能缺少可识别的作者或时间，发前查重可能漏判。
+  * **一键核验待核实**只读取最近 6 条留言。脚本用近 30 天内本机保存的派发记录核对作者、时间和正文。仅当本人留言出现在派发后 5 分钟内，且正文合并空白后的校验值与实际派发内容一致时，才会标记为已完成。修改草稿、切换模板或重新抽取随机分支不会改变比对依据。
+  * **人工核对**适用于没有派发记录的旧版或导入数据、时间戳缺失、超出时间范围和读板未命中的情况。打开好友主页查看留言和时间，确认无误后在失败列表点「确认已送达」。设备时钟偏差较大时也可能需要人工核对。
 * **3.2.0 交互升级**
   * **可折叠迷你栏**：标题栏右侧「收起 / 展开」按钮把模板、文案、快捷勾选、筛选、预览、日志与抽屉一并折叠，只留标题、状态胶囊、语言选择与进度条；偏好跨标签页同步，点击状态胶囊会自动展开。
   * **单次发送上限**：留言间隔行新增「单次上限」（`不限` / `10` / `20` / `30` / `50` / `100`），超限部分留在选取中等待下一批，间隔提示、发送确认与收尾日志都会注明剩余人数。
   * **卡片状态筛选**：「全部 / 待发 / 已选 / 失败 / 隐藏排除」五个胶囊只影响卡片显示（`.fp-filter-hidden`），不改动选取、排除与发送记录。
-  * **Spintax `{A|B|C}` 与发前预览**：文案随机分支会先解析 `{name|朋友}` 再抽取，`{name|朋友}` 不会被误判为分支；「预览效果」列出最多 10 位收件人的实际渲染片段、无昵称回退标记与批量上限注记，并支持「🎲 换一批示例」，全程不发请求。
+  * **随机文案与发前预览**支持 `{A|B|C}`，`{name|朋友}` 按昵称占位符解析。预览最多列出 10 位收件人，空闲时更改选取会同步刷新。预览是随机示例，实际派发时会重新抽取分支。
   * **真暂停 / 继续与桌面通知**：发送中可随时暂停（保留进度与跨标签锁、在途回执后不再派发）再继续；可选桌面通知在收尾时提示成功统计或停止原因。
 * **顺手的日常交互体验**
   * **开启新一轮**：一键清空本轮已发送和可重发失败记录，同时**完整保留工作选取、排除名单、「回执待核实」与「不可留言」记录**。
-  * **公开昵称缓存与 `{name}` 模板**：自动剥离 `.nickname_block` 私人备注并缓存好友公开昵称，支持保存常用模板与 `{name|朋友}` 占位符，发送确认窗展示前 5 位收件人与首条渲染预览。
+  * **公开昵称与模板**使用好友卡中去掉 Steam 私人备注的公开昵称。旧缓存和失败 JSON 中的姓名只用于本地日志，不会填入 `{name}`、`{alias}` 或再次导出的失败文件。没有可用公开昵称时，建议用 `{name|朋友}` 指定默认称呼。保存或删除模板遇到存储故障时会提示失败。
   * **快捷勾选与纯 CSS 卡片角标**：支持「全选」「反选可见」「仅选在线/游戏中」「加选/减选当前可见」，并在卡片一角以纯 CSS 角标显示 `✓ 已发`、`🚫 排除`、`⚠️ 待核实`、`🔒 拒评`、`❌ 失败`。
   * **防丢草稿与挂机控制**：300ms 去抖自动保存草稿、`1000` 字上限提醒、`Ctrl/Cmd + Enter` 发送、进度条/每秒倒计时/`document.title` 状态同步，以及默认关闭的可选「随机浮动 ±20%」和「限频自动冷却 65 秒续发」。
 
@@ -63,7 +65,7 @@
 ### 2. 安装入口
 * **Greasy Fork 一键安装（推荐）**：前往 [Greasy Fork (#609472)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B) 点击「安装此脚本」（或直接访问 [安装直链](https://update.greasyfork.org/scripts/609472/Steam%20%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B.user.js)）。
 * **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)（更新日志见 [CHANGELOG.md](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md)）
-* **唯一公开脚本入口**：[`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.4.0）
+* **唯一公开脚本入口**为 [`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.4.1）。
 * **GitHub Raw 直装**：直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
 
 ### 3. 从旧版（2.8.x / 2.9.0）迁移
@@ -75,7 +77,8 @@
 ## 线上使用与发前提醒
 
 1. **首次使用 `{name}` 占位符与在线筛选前**：建议先仅勾选 **1 位带私人备注的好友** 试发或查看发送确认框中的「首条渲染预览」，确认实际页面显示的公开昵称不包含私人备注后再批量发送。
-2. **关于失败导出/导入**：导出的 JSON 含 `"kind": "steam-friends-poster-failed"` 与字符串形式的 17 位 SteamID64；导入时若外部 JSON 使用了未加双引号的 17 位数字 ID，脚本会自动跳过并提示改为字符串格式，以免 JavaScript 精度舍入导致发错人。
+2. **失败记录导入导出**沿用 `steam-friends-poster-failed` 格式，17 位 SteamID64 必须用 JSON 字符串表示。脚本会跳过数字形式的 ID，避免精度丢失。导入时，即使错误说明过长或同一好友出现多次，仍保留待核实提示。
+3. **看到数据损坏提示时**，先备份提示中对应的原始值，再从可靠备份恢复该账号的已发、失败或排除名单，刷新页面并核对名单。直接清空这些数据可能让已留言或已排除的好友重新进入待发列表。
 
 ---
 
@@ -98,6 +101,7 @@ npm install   # 安装开发依赖 jsdom、jquery、playwright-core（Node.js >=
 npm run check # 语法检查
 npm test      # 运行离线回归与体感特性测试（jsdom）
 npm run test:chrome # 运行无头 Chrome 测试（需本机已安装 Google Chrome / Chromium，或设置 CHROME_PATH）
+npm run test:all    # 一次执行语法检查、jsdom 和 Chrome 测试
 ```
 
 ---

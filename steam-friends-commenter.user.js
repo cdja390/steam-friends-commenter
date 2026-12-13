@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.4.0
+// @version      3.4.1
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
@@ -52,7 +52,10 @@
     const SCHEME_CURRENT_KEY = 'fp_scheme_current';
     const legacyOwnerKey = 'fp_legacy_owner';
     const draftKey = 'fp_draft_msg';
-    const nameCacheKey = 'fp_name_cache';
+    // 老标签页可能仍用旧缓存回填正文。只读旧缓存，卡片公开昵称和导入显示名各自保存。
+    const legacyNamesKey = 'fp_name_cache';
+    const publicNamesKey = 'fp_public_names_v1';
+    const importedNamesKey = 'fp_imported_names_v1';
     const templatesKey = 'fp_msg_templates';
     const profilesKey = 'fp_friend_profiles';
     const tagRulesKey = 'fp_tag_rules';
@@ -417,6 +420,7 @@
             alertReconfirmAccount: '请先在当前账号的好友页重新确认操作',
             alertOtherTabBusy: '同一账号的另一标签页正在操作，请等待该批次结束',
             alertLockStorageFailed: '未能锁定或保存此账号的发送进度，请检查浏览器存储后重试',
+            invalidProgress: '已暂停发送。{key} 数据损坏，请先备份原值并恢复该记录。',
             noticeWaitingAccount: '批量留言正在等待登录账号信息。若页面已加载完毕，请刷新好友页。',
             noticeStorageBlocked: '浏览器无法打开账号记录。请允许此站点使用本地存储后刷新。',
             noticeOpeningAccount: '正在打开当前账号的留言记录…',
@@ -578,11 +582,12 @@
             stopBoardReadFailed: '已暂停，连续两条留言板读取失败，请稍后重试',
             resolvedBoardDup: '⏭️ 读板判重跳过',
             linkVerifyUncertain: '🔍 一键核验待核实 {n} 条',
-            confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录：逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n命中则标记为已完成，未命中保持待核实（好友没有可用话术时只按最近 2 小时内的本人留言兜底）。\n\n确定开始？',
+            confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录，逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n仅确认派发后 5 分钟内与实际发送内容一致的本人留言。时间戳缺失或无法匹配时保留待核实。\n\n确定开始？',
+            verifyManual: '有 {n} 条记录缺少可用的派发凭据，请打开好友主页核对，确认后再标记已送达。',
             logVerifyNone: '当前没有「回执待核实」记录可核验',
             logStartVerify: '开始核验 {n} 条待核实记录',
             logVerifyConfirmed: '{prefix} ✅ 留言板已确认留言，标记为已完成',
-            logVerifyNotFound: '{prefix} ⚠️ 最近 6 条中未找到，保持待核实（好友没有可用话术时仅认最近 2 小时内的本人留言）',
+            logVerifyNotFound: '{prefix} ⚠️ 最近 6 条中未找到，保持待核实。请在好友主页核对时间和内容。',
             logVerifyReadErr: '{prefix} ⚠️ 留言板读取失败，保持待核实：{reason}',
             boardReadFailed: '留言板读取失败（HTTP {status}，{hint}） {reason}',
             boardLoginRequired: '留言板返回登录页，请先登录 Steam 后重试',
@@ -856,6 +861,7 @@
             alertReconfirmAccount: 'Please reconfirm on the current account\'s friends page',
             alertOtherTabBusy: 'Another tab for this account is currently busy; please wait until that batch completes',
             alertLockStorageFailed: 'Could not lock or save progress for this account; check browser storage and retry',
+            invalidProgress: 'Sending paused. Data in {key} is damaged. Back up the original value and restore the record.',
             noticeWaitingAccount: 'Waiting for Steam account info. If the page has finished loading, please refresh.',
             noticeStorageBlocked: 'Browser cannot access local storage for account records. Please allow site storage and refresh.',
             noticeOpeningAccount: 'Loading friend records for current account…',
@@ -1017,11 +1023,12 @@
             stopBoardReadFailed: 'Paused after 2 consecutive board read failures; please retry later',
             resolvedBoardDup: '⏭️ Skipped by board check',
             linkVerifyUncertain: '🔍 Auto-verify {n} pending',
-            confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}.\nMatched items are marked completed; the rest stay pending (if a friend has no usable message, only your own comments from the last 2h count).\n\nStart now?',
+            confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}. Only your exact outgoing message posted within 5 minutes of dispatch qualifies. Missing timestamps or mismatches stay pending.\n\nStart now?',
+            verifyManual: 'No usable dispatch details for {n} record(s). Check each profile before confirming delivery.',
             logVerifyNone: 'No pending-verification records to verify',
             logStartVerify: 'Starting verification for {n} pending record(s)',
             logVerifyConfirmed: '{prefix} ✅ Comment found on the board; marked completed',
-            logVerifyNotFound: '{prefix} ⚠️ Not found in the latest 6; kept pending (if a friend has no usable message, only your own comments from the last 2h count)',
+            logVerifyNotFound: '{prefix} ⚠️ Not found in the latest 6. Kept pending. Check the time and text on the profile.',
             logVerifyReadErr: '{prefix} ⚠️ Board read failed; kept pending: {reason}',
             boardReadFailed: 'Board read failed (HTTP {status}, {hint}) {reason}',
             boardLoginRequired: 'The comment board returned a login page; sign in to Steam and retry',
@@ -1187,12 +1194,45 @@
     /* ══════════════════════════════════════════
        当前账号的本地名单、昵称缓存与草稿模板
     ══════════════════════════════════════════ */
+    // UI 可在数据损坏时继续显示。发送、回执和名单写入必须先确认原记录可读。
+    const damagedKeys = new Set();
+    const protectedKeys = [SENT_KEY, FAILED_KEY, EXCLUDE_KEY];
+    class DamagedProgress extends Error {}
+
+    function readList(key, strict = false) {
+        const storageKey = scoped(key);
+        const raw = localStorage.getItem(storageKey);
+        let rows;
+        try { rows = raw === null ? [] : JSON.parse(raw); } catch { /* 下方统一处理 */ }
+        const valid = Array.isArray(rows) && (key === FAILED_KEY
+            ? rows.every(row => Array.isArray(row) && row.length === 2 && isSteamId64(row[0]) && typeof row[1] === 'string')
+            : !protectedKeys.includes(key) || rows.every(isSteamId64));
+        if (valid) {
+            damagedKeys.delete(storageKey);
+            return rows;
+        }
+        if (protectedKeys.includes(key)) {
+            damagedKeys.add(storageKey);
+            if (strict) throw new DamagedProgress(t('invalidProgress', { key: storageKey }));
+        }
+        return [];
+    }
+
+    function progressWarning() {
+        const key = protectedKeys.map(scoped).find(name => damagedKeys.has(name));
+        return key ? t('invalidProgress', { key }) : '';
+    }
+
+    function checkProgress() {
+        for (const key of protectedKeys) readList(key, true);
+    }
+
     function idStore(key) {
-        function load() {
-            const raw = localStorage.getItem(scoped(key));
-            try { return new Set(JSON.parse(raw || '[]')); } catch { return new Set(); }
+        function load(strict = false) {
+            return new Set(readList(key, strict));
         }
         function replace(ids) {
+            if (protectedKeys.includes(key)) readList(key, true);
             localStorage.setItem(scoped(key), JSON.stringify([...ids]));
         }
         function addMany(ids) {
@@ -1205,7 +1245,10 @@
             load, replace, addMany,
             add(id) { addMany([id]); },
             remove(id) { const stored = load(); if (stored.delete(id)) replace(stored); },
-            clear() { localStorage.removeItem(scoped(key)); },
+            clear() {
+                if (protectedKeys.includes(key)) readList(key, true);
+                localStorage.removeItem(scoped(key));
+            },
             size() { return load().size; }
         };
     }
@@ -1216,84 +1259,86 @@
     const KnownStore = idStore(KNOWN_KEY);
 
     const FailedStore = {
-        load() {
-            const raw = localStorage.getItem(scoped(FAILED_KEY));
-            try { return new Map(JSON.parse(raw || '[]')); } catch { return new Map(); }
+        load(strict = false) { return new Map(readList(FAILED_KEY, strict)); },
+        save(map) {
+            readList(FAILED_KEY, true);
+            localStorage.setItem(scoped(FAILED_KEY), JSON.stringify([...map]));
         },
-        save(map) { localStorage.setItem(scoped(FAILED_KEY), JSON.stringify([...map])); },
-        add(id, reason) { const m = this.load(); m.set(id, reason); this.save(m); },
-        remove(id) { const m = this.load(); if (m.delete(id)) this.save(m); },
+        add(id, reason) { const m = this.load(true); m.set(id, reason); this.save(m); },
+        remove(id) {
+            const m = this.load(true);
+            if (m.delete(id)) this.save(m);
+            clearReceipt(id);
+        },
         merge(entries) {
             const m = this.load();
             for (const [id, reason] of entries) m.set(String(id), String(reason));
             this.save(m);
             return m;
         },
-        clear() { localStorage.removeItem(scoped(FAILED_KEY)); },
+        clear() {
+            const ids = this.load(true).keys();
+            localStorage.removeItem(scoped(FAILED_KEY));
+            for (const id of ids) clearReceipt(id);
+        },
         size() { return this.load().size; }
     };
 
     const FAILED_EXPORT_KIND = 'steam-friends-poster-failed';
 
-    let _nameMemScope = null;
-    let _nameMemMap = new Map();
     const NAME_CACHE_CAP = 2500;
 
-    const NameStore = {
-        _syncScope() {
-            const scope = scoped(nameCacheKey);
-            if (_nameMemScope === scope) return _nameMemMap;
-            _nameMemScope = scope;
-            _nameMemMap = new Map();
+    function createNameStore(cacheKey) {
+        let scope = '';
+        let names = new Map();
+        function load() {
+            const key = scoped(cacheKey);
+            if (scope === key) return names;
+            scope = key;
+            names = new Map();
             try {
-                const raw = JSON.parse(localStorage.getItem(scope) || '[]');
-                if (Array.isArray(raw)) {
-                    for (const item of raw) {
-                        if (Array.isArray(item) && isSteamId64(item[0]) && typeof item[1] === 'string' && item[1]) {
-                            _nameMemMap.set(item[0], item[1].slice(0, 64));
+                const rows = JSON.parse(localStorage.getItem(key) || '[]');
+                if (Array.isArray(rows)) {
+                    for (const row of rows) {
+                        if (Array.isArray(row) && isSteamId64(row[0]) && typeof row[1] === 'string' && row[1]) {
+                            names.set(row[0], row[1].slice(0, 64));
                         }
                     }
                 }
-            } catch { /* ignore */ }
-            return _nameMemMap;
-        },
-        _save(map) {
-            while (map.size > NAME_CACHE_CAP) {
-                const firstKey = map.keys().next().value;
-                if (firstKey === undefined) break;
-                map.delete(firstKey);
-            }
-            try {
-                localStorage.setItem(scoped(nameCacheKey), JSON.stringify([...map]));
-            } catch { /* ignore */ }
-        },
-        get(id) {
-            if (!isSteamId64(id)) return '';
-            return this._syncScope().get(id) || '';
-        },
-        rememberMem(id, name) {
-            if (!isSteamId64(id) || !name) return;
-            this._syncScope().set(id, name.slice(0, 64));
-        },
-        putMany(entries) {
-            const map = this._syncScope();
-            let dirty = false;
-            for (const [id, rawName] of entries) {
-                if (!isSteamId64(id)) continue;
-                const name = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 64);
-                if (!name) continue;
-                if (map.get(id) !== name) {
+            } catch { /* 缓存不可用时使用默认称呼 */ }
+            return names;
+        }
+        return {
+            get(id) { return isSteamId64(id) ? load().get(id) || '' : ''; },
+            rememberMem(id, name) {
+                if (isSteamId64(id) && name) load().set(id, name.slice(0, 64));
+            },
+            putMany(entries) {
+                const map = load();
+                let dirty = false;
+                for (const [id, value] of entries) {
+                    const name = singleLine(value, 64);
+                    if (!isSteamId64(id) || !name || map.get(id) === name) continue;
                     map.set(id, name);
                     dirty = true;
                 }
-            }
-            if (dirty) this._save(map);
-        },
-        resetMem() {
-            _nameMemScope = null;
-            _nameMemMap = new Map();
-        }
-    };
+                if (!dirty) return;
+                while (map.size > NAME_CACHE_CAP) map.delete(map.keys().next().value);
+                try { localStorage.setItem(scope, JSON.stringify([...map])); } catch { /* 可选缓存 */ }
+            },
+            resetMem() { scope = ''; names.clear(); }
+        };
+    }
+
+    const PublicNames = createNameStore(publicNamesKey);
+    const ImportedNames = createNameStore(importedNamesKey);
+    const LegacyNames = createNameStore(legacyNamesKey);
+
+    function resetNameCaches() {
+        PublicNames.resetMem();
+        ImportedNames.resetMem();
+        LegacyNames.resetMem();
+    }
 
     function loadDraft() {
         try {
@@ -1351,7 +1396,7 @@
             }
         },
         _save(obj) {
-            try { localStorage.setItem(templatesKey, JSON.stringify(obj)); } catch { /* ignore */ }
+            localStorage.setItem(templatesKey, JSON.stringify(obj));
         },
         names() {
             const loc = currentLang() === 'en' ? 'en' : 'zh';
@@ -1905,7 +1950,7 @@
             });
             Store.replace(ids);
             KnownStore.addMany(blocks.map(getSteamId));
-            NameStore.putMany(namePairs);
+            PublicNames.putMany(namePairs);
             notifySteamSelectionChanged();
 
             _restoring = false;
@@ -2433,33 +2478,59 @@
         return substitutePlaceholders(resolveSpintax(text), tokens, steamID, profile);
     }
 
-    function escapeRegExp(s) {
-        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 仅用于本机比对，按 UTF-16LE 做 FNV-1a 64 位校验，不保存实际发送正文。
+    function commentFingerprint(text) {
+        const normalized = text.replace(/\s+/g, ' ').trim();
+        let hash = 0xcbf29ce484222325n;
+        for (let i = 0; i < normalized.length; i++) {
+            const unit = normalized.charCodeAt(i);
+            hash = BigInt.asUintN(64, (hash ^ BigInt(unit & 255)) * 0x100000001b3n);
+            hash = BigInt.asUintN(64, (hash ^ BigInt(unit >>> 8)) * 0x100000001b3n);
+        }
+        return hash.toString(16).padStart(16, '0');
     }
 
-    /* 核验用：把 Spintax 展开成锚定整句的正则，分支数或长度超限时保持待核实。 */
-    function buildSpintaxMatcher(template, steamID, profile = FriendProfileStore.get(steamID)) {
-        const { text, tokens } = guardPlaceholders(template);
-        const resolve = part => substitutePlaceholders(part, tokens, steamID, profile);
-        if (resolve(text).replace(/\s+/g, ' ').trim().length > 600) return null;
-        const groups = [...text.matchAll(SPINTAX_GROUP)];
-        if (!groups.length || groups.length > 12) return null;
-        // Board text has one space between words and no leading or trailing spaces.
-        // Keep branch-edge whitespace so "Hi{ A| B }there" matches "Hi A there" for the second branch.
-        const literal = part => escapeRegExp(resolve(part)).replace(/\s+/g, '(?:(?<=\\S) (?=\\S)|(?<!\\S)|$)');
-        let source = '';
-        let cursor = 0;
-        for (const group of groups) {
-            source += literal(text.slice(cursor, group.index)) +
-                '(?:' + group[1].split('|').map(literal).join('|') + ')';
-            cursor = group.index + group[0].length;
+    function receiptKey(id) {
+        return 'fp_receipt:' + dataAccount + ':' + id;
+    }
+
+    function clearReceipt(id) {
+        localStorage.removeItem(receiptKey(id));
+    }
+
+    function loadReceipt(id) {
+        const raw = localStorage.getItem(receiptKey(id));
+        if (!raw) return null;
+        const record = readConfigObject(raw);
+        const now = Math.floor(Date.now() / 1000);
+        if (!Number.isSafeInteger(record?.at) || record.at > now || now - record.at > 30 * 86400 ||
+            typeof record.hash !== 'string' || !/^[0-9a-f]{16}$/.test(record.hash)) return null;
+        return record;
+    }
+
+    // 保留原 fp_inflight 的字符串格式。只有在派发凭据和在途标记均落盘后才发出请求。
+    function beginAttempt(account, id, text, retryPending) {
+        const key = receiptKey(id);
+        const pendingKey = 'fp_inflight:' + account;
+        const previous = retryPending ? localStorage.getItem(key) : null;
+        function restore() {
+            if (previous === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, previous);
         }
-        source += literal(text.slice(cursor));
+        localStorage.setItem(key, JSON.stringify({
+            at: Math.floor(Date.now() / 1000), hash: commentFingerprint(text)
+        }));
         try {
-            return new RegExp('^' + source + '$');
-        } catch {
-            return null;
+            localStorage.setItem(pendingKey, id);
+        } catch (err) {
+            restore();
+            throw err;
         }
+        return state => {
+            // 成功由 FailedStore.remove 清理，未知回执保留本次，明确拒绝恢复先前未知回执。
+            if (state !== 'uncertain' && state !== 'success') restore();
+            localStorage.removeItem(pendingKey);
+        };
     }
 
     function updateCharCount() {
@@ -2671,7 +2742,7 @@
                     else hidden = !profile?.tags.includes(_activeTagFilter.replace(/^:/, ''));
                 }
                 if (!hidden && _activeSearchQuery) {
-                    const values = [id, extractCardName(el, false) || NameStore.get(id), profile?.note, profile?.alias, ...(profile?.tags || [])];
+                    const values = [id, extractCardName(el, false) || PublicNames.get(id), profile?.note, profile?.alias, ...(profile?.tags || [])];
                     hidden = !values.some(value => value?.toLocaleLowerCase().includes(_activeSearchQuery));
                 }
                 el.classList.toggle('fp-filter-hidden', hidden);
@@ -2784,7 +2855,7 @@
             }
             if (known.size !== knownBefore) KnownStore.replace(known);
             if (selected.size !== selectedBefore) Store.replace(selected);
-            NameStore.putMany(namePairs);
+            PublicNames.putMany(namePairs);
             refreshCardBadges(cards);
             if (visualChange) notifySteamSelectionChanged();
             if (visualChange || selected.size !== selectedBefore) updateCounter();
@@ -3246,7 +3317,12 @@
                 event.preventDefault();
                 return withProgressLock(() => handler.call(this, event));
             }
-            return handler.apply(this, arguments);
+            try {
+                return handler.apply(this, arguments);
+            } catch (err) {
+                if (!(err instanceof DamagedProgress)) throw err;
+                alert(err.message);
+            }
         };
     }
 
@@ -3687,7 +3763,7 @@
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.4.0</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.4.1</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -3986,7 +4062,6 @@
             $(this).val(String(limit));
             savePrefs({ batchLimit: limit });
             updateCounter();
-            refreshPreviewIfOpen();
         });
         $('#fp_notify').on('change', function () {
             const enabled = this.checked === true;
@@ -4215,8 +4290,8 @@
             const id = $(this).attr('data-id');
             const failed = FailedStore.load();
             if (!failed.has(id) || isCommentNotAllowedError(failed.get(id))) return;
-            FailedStore.remove(id);
             SentStore.add(id);
+            FailedStore.remove(id);
             markFailedRowResolved(id, t(isConfirmSent ? 'resolvedConfirmed' : 'resolvedSkipped'));
             appendLog(t(isConfirmSent ? 'logConfirmedSent' : 'logSkippedOne', { link: idLink(id) }));
             updateCounter();
@@ -4258,11 +4333,12 @@
             if (!confirm(t('confirmSkipAll', { n: toSkip.length, naNote: confirmNaNote }))) return;
             const map = FailedStore.load();
             SentStore.addMany(toSkip);
+            for (const id of toSkip) map.delete(id);
+            FailedStore.save(map);
             for (const id of toSkip) {
-                map.delete(id);
+                clearReceipt(id);
                 markFailedRowResolved(id, t('resolvedSkipped'));
             }
-            FailedStore.save(map);
             const logNaNote = notAllowedN > 0 ? t('logSkippedAllNaNote', { n: notAllowedN }) : '';
             appendLog(t('logSkippedAll', { n: toSkip.length, naNote: logNaNote }));
             updateCounter();
@@ -4344,11 +4420,13 @@
         if (ex > 0) text += t('counterEx', { n: ex });
         if (failN > 0) text += t('counterFail', { n: failN });
         if (notAllowedN > 0) text += t('counterNa', { n: notAllowedN });
-        $('#fp_counter').text(text);
+        const warning = progressWarning();
+        $('#fp_counter').text(warning || text).css('color', warning ? '#ff9b85' : '');
         const pendingN = computePostingPlan('send').ids.length;
         updateBadges(n, vis, pendingN, ex, failN, notAllowedN);
         updateDelayHint();
         refreshCardBadges(null, { selected, sent, failed, excluded });
+        if (!_posting) refreshPreviewIfOpen();
     }
 
     /* ══════════════════════════════════════════
@@ -4357,7 +4435,7 @@
     function idLink(steamID) {
         const id = escapeHtml(steamID);
         if (!isSteamId64(steamID)) return `[${id}]`;
-        const name = friendNameById(steamID, false);
+        const name = friendNameById(steamID, false) || ImportedNames.get(steamID) || LegacyNames.get(steamID);
         const label = name
             ? `<strong style="color:#9fd8ff;font-weight:600;">${escapeHtml(name)}</strong> <span style="opacity:0.75;">[${id}]</span>`
             : `[${id}]`;
@@ -4532,23 +4610,32 @@
         };
     }
 
-    function fetchProfileComments(steamID, count = 6, onSettled) {
-        let response, failedXhr, failureType;
+    function fetchProfileComments(job, steamID, onSettled) {
+        let response, failedXhr, failureType, settled = false;
         const settle = () => {
-            if (typeof onSettled !== 'function') return;
+            if (settled || _job !== job) return;
+            settled = true;
             let classified;
             try {
                 classified = classifyBoardFetch(response, failedXhr, failureType);
             } catch {
                 classified = { ok: false, state: 'error', reason: t('unknownError') };
             }
-            onSettled(classified);
+            // 成功转入 POST 后由其回执收尾。GET 回调自身抛错时不能遗留锁和 inFlight。
+            try {
+                onSettled(classified);
+            } catch (err) {
+                if (_job !== job) return;
+                job.inFlight = false;
+                setJobStop(job, err instanceof DamagedProgress ? 'stopQueueStorageRead' : 'stopReceiptSave');
+                finishJob(job);
+            }
         };
         try {
             $.ajax({
                 url: `https://steamcommunity.com/comment/Profile/render/${steamID}/-1/`,
                 type: 'GET', dataType: 'json', timeout: 25000,
-                data: { start: 0, count }
+                data: { start: 0, count: 6 }
             }).done((data) => {
                 response = data;
             }).fail((xhr, textStatus) => {
@@ -4579,14 +4666,15 @@
         }) || null;
     }
 
-    function computePostingPlan(kind, candidates = null, includeUncertain = false) {
+    function computePostingPlan(kind, candidates = null, includeUncertain = false, strict = false) {
         const selected = kind === 'send' ? Store.load() : null;
-        const failed = FailedStore.load();
-        const sent = SentStore.load();
-        const excluded = ExcludeStore.load();
+        const failed = FailedStore.load(strict);
+        const sent = SentStore.load(strict);
+        const excluded = ExcludeStore.load(strict);
         let ids = [];
         const uncertainIds = new Set();
         const skipped = { excluded: 0, completed: 0, notAllowed: 0, uncertain: 0, other: 0, unavailable: 0 };
+        if (progressWarning()) return { ids, uncertainIds, skipped, totalEligible: 0, deferredByLimit: 0 };
         for (const id of candidates || (kind === 'send' ? selected : failed.keys())) {
             const reason = failed.get(id);
             if (!isSteamId64(id) || (kind === 'send' ? !selected.has(id) : !failed.has(id))) {
@@ -4791,6 +4879,8 @@
         const prior = FailedStore.load().get(id);
         if (!SentStore.load().has(id) || isNetworkUncertainError(prior)) {
             FailedStore.add(id, t('recoverUncertainReason'));
+        } else {
+            clearReceipt(id);
         }
         localStorage.removeItem(key);
         return true;
@@ -4810,10 +4900,11 @@
                 if (!quiet) alert(t('alertOtherTabBusy'));
                 return;
             }
+            checkProgress();
             if (recoverPending(account)) updateCounter();
             return action();
-        }).catch(() => {
-            if (!quiet) alert(t('alertLockStorageFailed'));
+        }).catch(err => {
+            if (!quiet) alert(err instanceof DamagedProgress ? err.message : t('alertLockStorageFailed'));
         });
     }
 
@@ -4844,7 +4935,7 @@
             clearVisualSelection();
             clearCardBadges();
             _activeFilter = 'all';
-            NameStore.resetMem();
+            resetNameCaches();
             FriendProfileStore.resetMem();
             TagRuleStore.resetMem();
             _profileRefreshPending = false;
@@ -4860,7 +4951,7 @@
         if (bindingAccount === account || accountError === account) return false;
         function activate(owner) {
             accountSuffix = owner === account ? '' : ':' + account;
-            NameStore.resetMem();
+            resetNameCaches();
             FriendProfileStore.resetMem();
             TagRuleStore.resetMem();
             try {
@@ -5031,6 +5122,12 @@
             } catch { /* 桌面通知失败不影响发送结果 */ }
         }
         try {
+            if (!job.unloading && accountMatches() && isFriendsPage()) {
+                // 其它标签页已保存名单时，storage 事件可能晚于当前回调。
+                if (job.selectionChanged || localStorage.getItem(scoped('fp_keep_empty')) === '1') syncManualMode();
+                syncVisualFromStore();
+                if (job.selectionChanged) refreshSchemeSelect();
+            }
             if (job.kind === 'send') {
                 const failed = FailedStore.load();
                 const completed = [...SentStore.load()].filter(id => !isNetworkUncertainError(failed.get(id))).length;
@@ -5058,7 +5155,6 @@
                 }
             }
             scanSelection?.();
-            if (!job.unloading && !needPostJobLangSync) refreshPreviewIfOpen();
         }
     }
 
@@ -5238,17 +5334,17 @@
         };
 
         /* 写入在途保护并发出 POST：只有通过（或未开启）发前读板才会走到这里。 */
-        function dispatchCommentPost(id, renderedComment, fallbackSession) {
-            const sid = window.g_sessionID || fallbackSession;
+        function dispatchCommentPost(id, renderedComment) {
+            const sid = window.g_sessionID;
             if (!sid || currentAccount() !== job.account) {
                 job.index--;
                 setJobStop(job, 'stopAccountChanged');
                 finishJob(job);
                 return;
             }
-            const pendingKey = 'fp_inflight:' + job.account;
+            let settleAttempt;
             try {
-                localStorage.setItem(pendingKey, id);
+                settleAttempt = beginAttempt(job.account, id, renderedComment, job.uncertainIds.has(id));
             } catch {
                 job.index--;
                 setJobStop(job, 'stopInflightWrite');
@@ -5280,7 +5376,7 @@
                             const priorWarning = job.uncertainIds.has(id) ? priorUncertainNote() : '';
                             FailedStore.add(id, classified.reason + priorWarning);
                             job.index--;
-                            localStorage.removeItem(pendingKey);
+                            settleAttempt(classified.state);
                             updateCounter();
                             cooldownWaitMs = RATE_COOLDOWN_SEC * 1000;
                             appendLog(t('logCooldownWait', {
@@ -5292,7 +5388,7 @@
                         } else {
                             if (classified.state === 'rate') job.consecutiveRate++;
                             handlePostResult(job, id, classified);
-                            localStorage.removeItem(pendingKey);
+                            settleAttempt(classified.state);
                             updateCounter();
                         }
                     } catch {
@@ -5318,7 +5414,7 @@
                 setJobStop(job, 'stopCatchUncertain');
                 try {
                     handlePostResult(job, id, { state: 'uncertain', reason: t('uncertainCatchReason') });
-                    localStorage.removeItem(pendingKey);
+                    settleAttempt('uncertain');
                 } finally { finishJob(job); }
             }
         }
@@ -5352,6 +5448,14 @@
             const mode = getBoardCheckMode();
             if (boardRes.ok) {
                 job.consecutiveBoardErr = 0;
+                // 等待读板时其它标签页仍可改变名单。重新核对本条，再决定记为重复或发出 POST。
+                const eligible = computePostingPlan(kind, [id], job.uncertainIds.has(id), true);
+                if (!eligible.ids.length) {
+                    job.skipped++;
+                    appendLog(idLink(id) + ' ⏭️ ' + skipSummary(eligible.skipped));
+                    afterBoardSettle();
+                    return;
+                }
                 const duplicate = findDuplicateComment(boardRes.comments, job.account, mode, renderedComment);
                 if (duplicate) {
                     job.consecutiveRate = 0;
@@ -5446,7 +5550,7 @@
                     setJobStop(job, 'stopAccountChanged');
                     break;
                 }
-                const eligible = computePostingPlan(kind, [id], job.uncertainIds.has(id));
+                const eligible = computePostingPlan(kind, [id], job.uncertainIds.has(id), true);
                 job.index++;
                 if (!eligible.ids.length) {
                     job.skipped++;
@@ -5454,8 +5558,7 @@
                     renderJobProgress(job);
                     continue;
                 }
-                // 逐人渲染后再写 fp_inflight：Spintax 空白分支 / 缺失昵称导致的空留言直接跳过，
-                // 绝不用空白内容占用跨标签锁或发出请求。
+                // 实际渲染为空时不派发，也不写在途标记。
                 const profile = profileConfig.profiles[id] || null;
                 const resolved = resolveFriendTemplate(id, message, profile, profileConfig);
                 const renderedComment = resolved.template ? renderCommentForFriend(resolved.template, id, profile) : '';
@@ -5469,10 +5572,10 @@
                 if (job.kind === 'send' && getBoardCheckMode() !== 'off') {
                     job.inFlight = true;
                     renderJobProgress(job);
-                    fetchProfileComments(id, 6, (boardRes) => onBoardFetched(id, renderedComment, boardRes));
+                    fetchProfileComments(job, id, (boardRes) => onBoardFetched(id, renderedComment, boardRes));
                     return;
                 }
-                dispatchCommentPost(id, renderedComment, sid);
+                dispatchCommentPost(id, renderedComment);
                 return;
             }
             finishJob(job);
@@ -5503,9 +5606,6 @@
         _job = job;
         _posting = true;
         setPostingUI(true, 'verify', job);
-        // 按好友解析话术；只有没有可用话术时才按最近 2 小时内的本人留言兜底。
-        const draft = ($('#fp_textarea').val() || '').trim();
-
         function dispatchNextVerify() {
             if (_job !== job) return;
             clearJobTimers(job);
@@ -5556,25 +5656,11 @@
                 job.consecutiveBoardErr = 0;
                 // 读板成功即视为限频已解除：429 → ok → 429 会重新开始冷却，而不是直接中止。
                 job.consecutiveRate = 0;
-                const profile = job.profileConfig.profiles[id] || null;
-                const targetTpl = resolveFriendTemplate(id, draft, profile, job.profileConfig).template.trim();
-                const spintax = hasSpintax(targetTpl);
-                const expectedText = targetTpl && !spintax
-                    ? renderCommentForFriend(targetTpl, id, profile).replace(/\s+/g, ' ').trim()
-                    : '';
-                const branchMatcher = spintax ? buildSpintaxMatcher(targetTpl, id, profile) : null;
-                const nowSec = Math.floor(Date.now() / 1000);
-                const matched = (boardRes.comments || []).find(c => {
-                    if (!c || c.authorSteamId64 !== job.account) return false;
-                    // 空文案的留言无法比对，绝不能据此确认已送达。
-                    if (!c.text) return false;
-                    const age = c.timestamp > 0 ? nowSec - c.timestamp : 0;
-                    if (!targetTpl) return c.timestamp > 0 && age >= -300 && age <= 7200;
-                    // 精确匹配接受 30 天内或时间戳未知的留言。
-                    const exactWindow = c.timestamp === 0 || (age >= -300 && age <= 30 * 86400);
-                    return exactWindow && ((!!expectedText && c.text === expectedText) ||
-                        (branchMatcher?.test(c.text) ?? false));
-                });
+                const receipt = loadReceipt(id);
+                const matched = receipt && boardRes.comments.some(c =>
+                    c.authorSteamId64 === job.account && c.text && Number.isSafeInteger(c.timestamp) &&
+                    c.timestamp >= receipt.at && c.timestamp <= receipt.at + 300 &&
+                    commentFingerprint(c.text) === receipt.hash);
                 if (matched) {
                     let saved = true;
                     // 先写已完成、再清失败记录：写入失败时绝不抹掉待核实的回执。
@@ -5654,7 +5740,7 @@
                 }
                 job.inFlight = true;
                 renderJobProgress(job);
-                fetchProfileComments(id, 6, (boardRes) => onVerifyFetched(id, boardRes));
+                fetchProfileComments(job, id, (boardRes) => onVerifyFetched(id, boardRes));
                 return;
             }
             finishJob(job);
@@ -5673,11 +5759,11 @@
         if (el) {
             const name = extractCardName(el, includeRemark);
             if (name) {
-                if (!includeRemark) NameStore.rememberMem(id, name);
+                if (!includeRemark) PublicNames.rememberMem(id, name);
                 return name;
             }
         }
-        return NameStore.get(id);
+        return PublicNames.get(id);
     }
 
     function stampForFile() {
@@ -5727,6 +5813,13 @@
         return typeof id === 'string' && /^\d{17}$/.test(id);
     }
 
+    function fitImportReason(reason, pending) {
+        const short = reason.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '');
+        if (!pending || isNetworkUncertainError(short)) return short;
+        const marker = priorUncertainNote();
+        return reason.slice(0, 500 - marker.length).replace(/[\uD800-\uDBFF]$/, '') + marker;
+    }
+
     function parseFailedImport(text) {
         let data;
         try { data = JSON.parse(text); } catch { throw new Error(t('errInvalidJson')); }
@@ -5760,7 +5853,12 @@
             const id = typeof raw === 'string' ? raw.trim() : '';
             if (!isSteamId64(id)) { invalid++; continue; }
             if (name && !names.has(id)) names.set(id, name);
-            if (!entries.has(id)) entries.set(id, String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) || t('importedReason'));
+            const full = String(reason ?? '').replace(/\s+/g, ' ').trim() || t('importedReason');
+            const pending = isNetworkUncertainError(full);
+            // 同一文件内的重复 ID 也不得用普通原因覆盖待核实状态。
+            if (!entries.has(id) || (pending && !isNetworkUncertainError(entries.get(id)))) {
+                entries.set(id, fitImportReason(full, pending));
+            }
         }
         return { entries: [...entries], names: [...names], invalid, numeric };
     }
@@ -5781,7 +5879,6 @@
         let added = 0;
         let updated = 0;
         let completed = 0;
-        const priorNote = priorUncertainNote();
         for (const [id, reason] of entries) {
             const priorUncertain = isNetworkUncertainError(current.get(id));
             // 旧版双写仍按待核实处理。已完成的好友不会因导入变成待补发。
@@ -5789,8 +5886,7 @@
                 completed++;
                 continue;
             }
-            const retainedWarning = priorUncertain && !isNetworkUncertainError(reason) ? priorNote : '';
-            toImport.push([id, reason + retainedWarning]);
+            toImport.push([id, priorUncertain ? fitImportReason(reason, true) : reason]);
             if (current.has(id)) updated++;
             else added++;
         }
@@ -5807,8 +5903,12 @@
         const fileLabel = filename ? t('importFileLabel', { filename }) : '';
         const mergeNote = t('importMergeNote', { added, updated, skipNote });
         if (!confirm(t('confirmImport', { count: toImport.length, mergeNote, fileLabel }))) return;
+        // 导入文件不携带派发凭据，只沿用同一账号本地仍待核实的记录。
+        for (const [id] of toImport) {
+            if (!isNetworkUncertainError(current.get(id))) clearReceipt(id);
+        }
         FailedStore.merge(toImport);
-        if (names.length) NameStore.putMany(names);
+        if (names.length) ImportedNames.putMany(names);
         appendLog(t('logImported', { count: toImport.length, mergeNote }));
         updateCounter();
     }
@@ -5930,9 +6030,13 @@
                        <a href="#" class="fp-skip-all-failed" style="color:#f66;">${escapeHtml(t('linkSkipAll'))}</a>`);
             for (const [id, reason] of actionable) {
                 const safeId = escapeHtml(id);
+                const manual = isNetworkUncertainError(reason)
+                    ? '<a href="#" class="fp-inline-confirm-sent" data-id="' + safeId + '" style="color:#8ed621;margin-left:8px;">' +
+                      escapeHtml(t('inlineConfirmSent')) + '</a>'
+                    : '';
                 appendLog(
                     `<span class="fp-fail-row" data-id="${safeId}">${idLink(id)} → <span class="fp-fail-reason" style="color:#f93;">${escapeHtml(reason)}</span>` +
-                    `<a href="#" class="fp-retry-one" data-id="${safeId}" style="color:#ffa;margin-left:8px;">${escapeHtml(t('linkRetryOne'))}</a>` +
+                    manual + `<a href="#" class="fp-retry-one" data-id="${safeId}" style="color:#ffa;margin-left:8px;">${escapeHtml(t('linkRetryOne'))}</a>` +
                     `<a href="#" class="fp-skip-one" data-id="${safeId}" style="color:#f66;margin-left:4px;">${escapeHtml(t('linkSkipOne'))}</a></span>`
                 );
             }
@@ -6073,7 +6177,12 @@
     function prepareVerifyUncertain() {
         if (_posting) return alert(t('alertAlreadyPosting'));
         if (!isFriendsPage()) return alert(t('alertNotFriendsPage'));
-        const ids = [...computePostingPlan('retry', null, true).uncertainIds];
+        const pending = [...computePostingPlan('retry', null, true).uncertainIds];
+        const ids = pending.filter(id => loadReceipt(id));
+        if (ids.length < pending.length) {
+            appendLog(t('verifyManual', { n: pending.length - ids.length }));
+            if (!ids.length) return;
+        }
         if (!ids.length) {
             appendLog(t('logVerifyNone'));
             return;
@@ -6189,6 +6298,16 @@
         }
     }
 
+    function syncManualMode() {
+        if (localStorage.getItem(scoped('fp_keep_empty')) !== '1' && Store.size() > 0) return;
+        _manualSel = true;
+        followAll = false;
+        try {
+            sessionStorage.setItem(scoped(MANUAL_KEY), '1');
+            sessionStorage.removeItem(scoped('fp_follow_all'));
+        } catch { /* ignore */ }
+    }
+
     function onExternalStorageChange(event) {
         if (!event || !event.key) return;
         if (event.storageArea && event.storageArea !== localStorage) return;
@@ -6205,16 +6324,15 @@
             }
             return;
         }
-        if (_posting) return;
-        if (k === scoped(STORE_KEY) || k === scoped('fp_keep_empty')) {
-            if (localStorage.getItem(scoped('fp_keep_empty')) === '1' || Store.size() === 0) {
-                _manualSel = true;
-                followAll = false;
-                try {
-                    sessionStorage.setItem(scoped(MANUAL_KEY), '1');
-                    sessionStorage.removeItem(scoped('fp_follow_all'));
-                } catch { /* ignore */ }
-            }
+        const selectionChanged = k === scoped(STORE_KEY) || k === scoped('fp_keep_empty');
+        const namesChanged = k === scoped(publicNamesKey) || k === scoped(importedNamesKey) || k === scoped(legacyNamesKey);
+        if (namesChanged) resetNameCaches();
+        if (_posting) {
+            if (selectionChanged || k === scoped(EXCLUDE_KEY)) _job.selectionChanged = true;
+            return;
+        }
+        if (selectionChanged) {
+            syncManualMode();
             if (k === scoped(STORE_KEY)) {
                 cancelRestore();
                 syncVisualFromStore();
@@ -6238,8 +6356,8 @@
                 return;
             }
             syncPrefsToUI(prefs);
-        } else if (k === scoped(nameCacheKey)) {
-            NameStore.resetMem();
+            updateCounter();
+        } else if (namesChanged) {
             updateCounter();
         }
     }

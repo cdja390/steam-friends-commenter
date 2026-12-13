@@ -4,7 +4,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture, A, B, C, D, unknown } = require('./fixture.cjs');
+const { fixture, seedReceipts, A, B, C, D, unknown } = require('./fixture.cjs');
 
 const PROFILES = 'fp_friend_profiles';
 const RULES = 'fp_tag_rules';
@@ -461,7 +461,7 @@ test('发前 same 检测标签模板渲染结果与既有留言相同并跳过 P
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
 });
 
-test('一键核验支持空草稿和 alias/Spintax，精确匹配超出近期兜底时间的单人及标签留言', async t => {
+test('一键核验以实际派发的 alias 和 Spintax 分支核对单人及标签留言，忽略当前草稿', async t => {
     const f = await fixture(t, { selected: [], cards: [A, B, C], failed: [[A, unknown], [B, unknown], [C, unknown]] });
     saveProfile(f, A, { alias: '{CapA|CapB}', customMsg: '{Hi|Hello} {alias}' });
     saveProfile(f, B, { alias: 'Mate', tags: ['Crew'] });
@@ -470,6 +470,9 @@ test('一键核验支持空草稿和 alias/Spintax，精确匹配超出近期兜
     bindRule(f, 'Crew', 'Crew greeting');
     f.w.Math.random = () => 0;
     input(f, '#fp_textarea', '');
+    seedReceipts(f, [A], 'Hello {CapA|CapB}', 86400);
+    seedReceipts(f, [B], 'Ahoy Mate', 86400);
+    seedReceipts(f, [C], 'Ahoy Other', 86400);
     const gets = interceptBoard(f);
     f.click('#fp_view_failed');
     f.click('.fp-verify-uncertain');
@@ -484,7 +487,7 @@ test('一键核验支持空草稿和 alias/Spintax，精确匹配超出近期兜
     assert.deepEqual(f.read('fp_failed_ids'), [[C, unknown]]);
 });
 
-test('一键核验有话术时不按两小时兜底，超限 Spintax 也保持待核实', async t => {
+test('一键核验拒绝无关留言和同模板中未实际派发的长分支', async t => {
     const cards = [A, B, C, D];
     const failed = cards.map(id => [id, unknown]);
     const f = await fixture(t, { selected: [], cards, failed });
@@ -496,6 +499,8 @@ test('一键核验有话术时不按两小时兜底，超限 Spintax 也保持�
     saveTemplate(f, 'Birthday', message);
     bindRule(f, 'Crew', 'Birthday');
     input(f, '#fp_textarea', message);
+    seedReceipts(f, [A, B, C], 'Happy birthday fixture', 1800);
+    seedReceipts(f, [D], 'Hello ' + tail, 1800);
     const gets = interceptBoard(f);
     f.click('#fp_view_failed');
     f.click('.fp-verify-uncertain');
