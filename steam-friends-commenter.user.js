@@ -3699,7 +3699,10 @@
             parts.push(`<div style="color:#8f98a0;">${escapeHtml(t('alertNoMessage'))}</div>`);
         }
         const showSources = resolved.some(row => row.source !== 'global' || hasAliasPlaceholder(row.template));
-        for (const [index, id] of shown.entries()) {
+        // Index loop instead of shown.entries(): Steam loads Prototype.js, which overrides
+        // Array.prototype.entries so it returns plain elements rather than [index, item] pairs.
+        for (let index = 0; index < shown.length; index++) {
+            const id = shown[index];
             const row = resolved[index];
             const profile = config.profiles[id] || null;
             const rendered = renderCommentForFriend(row.template, id, profile);
@@ -6098,7 +6101,9 @@
         let missingNames = 0;
         let usesName = false;
         let usesAlias = false;
-        for (const [index, { id, profile, template }] of recipients.entries()) {
+        // Index loop instead of recipients.entries(): see the Prototype.js note in the preview renderer.
+        for (let index = 0; index < recipients.length; index++) {
+            const { id, profile, template } = recipients[index];
             const namePlaceholder = hasNamePlaceholder(template);
             const aliasPlaceholder = hasAliasPlaceholder(template);
             const rendered = renderCommentForFriend(template, id, profile);
