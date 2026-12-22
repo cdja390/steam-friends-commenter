@@ -592,6 +592,10 @@
             boardReadFailed: '留言板读取失败（HTTP {status}，{hint}） {reason}',
             boardLoginRequired: '留言板返回登录页，请先登录 Steam 后重试',
             boardUnexpectedMarkup: '留言板返回了无法识别的页面内容，已保守跳过本条',
+            boardProfilePrivate: '主页为私密，无法读取留言板，已跳过且未写入任何记录',
+            boardNoCommentArea: '主页上没有留言板（可能已关闭留言），已跳过且未写入任何记录',
+            logBoardUnavailableSkip: '{prefix} ⏭️ {reason}',
+            logVerifyUnavailable: '{prefix} ⚠️ 无法读取留言板，保持待核实：{reason}',
             submitVerifying: '核验中',
             titleVerifying: '[🔍核验中 {done}/{total}] {orig}',
             jobDoneVerify: '核验完毕',
@@ -1033,6 +1037,10 @@
             boardReadFailed: 'Board read failed (HTTP {status}, {hint}) {reason}',
             boardLoginRequired: 'The comment board returned a login page; sign in to Steam and retry',
             boardUnexpectedMarkup: 'The comment board returned unrecognized markup; this item was skipped conservatively',
+            boardProfilePrivate: 'The profile is private, so its comment board cannot be read; skipped without writing any record',
+            boardNoCommentArea: 'The profile has no comment board (comments may be disabled); skipped without writing any record',
+            logBoardUnavailableSkip: '{prefix} ⏭️ {reason}',
+            logVerifyUnavailable: '{prefix} ⚠️ Comment board unavailable; kept pending: {reason}',
             submitVerifying: 'Verifying',
             titleVerifying: '[🔍Verifying {done}/{total}] {orig}',
             jobDoneVerify: 'Verification finished',
@@ -4613,17 +4621,78 @@
         };
     }
 
+    /* render 接口对「仅好友可见」主页会返回 This profile is private.，即使好友登录后能正常查看和留言。 */
+    function isPrivateProfileRenderFailure(res, xhr) {
+        const texts = [];
+        if (res && typeof res === 'object' && !isPostSuccess(res)) texts.push(postErrorText(res));
+        if (xhr) {
+            const status = Number(xhr.status) || 0;
+            // 限频 / 未授权 / 服务端错误 / 网络失败一律保持原有分类，不触发兜底。
+            if (status !== 200) return false;
+            if (xhr.responseJSON && typeof xhr.responseJSON === 'object' && !isPostSuccess(xhr.responseJSON)) {
+                texts.push(postErrorText(xhr.responseJSON));
+            }
+            const raw = typeof xhr.responseText === 'string' ? xhr.responseText.trim() : '';
+            if (raw.startsWith('{') && raw.length < 2000) {
+                try {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object' && !isPostSuccess(parsed)) texts.push(postErrorText(parsed));
+                } catch { /* 非 JSON，忽略 */ }
+            }
+        }
+        return texts.some(text => /this profile is private/i.test(text) ||
+            /(?:个人资料|個人資料|个人主页|個人主頁)(?:是|为|為)?私[密人]/.test(text));
+    }
+
+    /* 主页 HTML 兜底解析：同样只在离线 <template> 中解析，绝不挂载到 document。 */
+    function classifyProfileHtml(html, xhr, steamID) {
+        const status = xhr ? Number(xhr.status) || 0 : 200;
+        if (status !== 200 || typeof html !== 'string') {
+            return classifyBoardFetch(undefined, xhr, '');
+        }
+        const finalUrl = String(xhr?.responseURL || xhr?.getResponseHeader?.('X-Final-URL') || '');
+        if (/\/login(?:[/?#]|$)/i.test(finalUrl)) {
+            return { ok: false, state: 'auth', reason: t('boardLoginRequired') };
+        }
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        const root = tpl.content;
+        const own = /^\d{17}$/.test(String(steamID)) ? String(steamID) : '';
+        const area = (own && root.querySelector(`#commentthread_Profile_${own}_area`)) ||
+            root.querySelector('.commentthread_area');
+        const list = (own && root.querySelector(`#commentthread_Profile_${own}_posts`)) ||
+            root.querySelector('.commentthread_comments');
+        const entry = root.querySelector('.commentthread_textarea, .commentthread_entry_quotebox');
+        if (area || list || entry || root.querySelector('.commentthread_comment')) {
+            const scope = list || area || root;
+            const comments = parseProfileComments(scope.innerHTML).slice(0, 6);
+            const countEl = (own && root.querySelector(`#commentthread_Profile_${own}_totalcount`)) ||
+                root.querySelector('.commentthread_allcommentslink span');
+            const totalCount = Math.max(Number(String(countEl?.textContent || '').replace(/\D/g, '')) || 0, comments.length);
+            // 与 render 一致：有留言总数却一条都解析不到时保守跳过。
+            if (!comments.length && totalCount > 0) {
+                return { ok: false, state: 'error', reason: t('boardUnexpectedMarkup') };
+            }
+            return { ok: true, comments, totalCount };
+        }
+        if (boardLoginMarkup(html) || root.querySelector('form[id="login_form"], form[action^="/login"]')) {
+            return { ok: false, state: 'auth', reason: t('boardLoginRequired') };
+        }
+        // 真正私密 / 无留言板：确定的不可读状态，跳过但不计入连续读板失败。
+        if (root.querySelector('.profile_private_info')) {
+            return { ok: false, state: 'unavailable', reason: t('boardProfilePrivate') };
+        }
+        if (root.querySelector('.profile_header, .profile_content, .profile_page')) {
+            return { ok: false, state: 'unavailable', reason: t('boardNoCommentArea') };
+        }
+        return { ok: false, state: 'error', reason: t('boardUnexpectedMarkup') };
+    }
+
     function fetchProfileComments(job, steamID, onSettled) {
         let response, failedXhr, failureType, settled = false;
-        const settle = () => {
+        const deliver = (classified) => {
             if (settled || _job !== job) return;
             settled = true;
-            let classified;
-            try {
-                classified = classifyBoardFetch(response, failedXhr, failureType);
-            } catch {
-                classified = { ok: false, state: 'error', reason: t('unknownError') };
-            }
             // 成功转入 POST 后由其回执收尾。GET 回调自身抛错时不能遗留锁和 inFlight。
             try {
                 onSettled(classified);
@@ -4633,6 +4702,48 @@
                 setJobStop(job, err instanceof DamagedProgress ? 'stopQueueStorageRead' : 'stopReceiptSave');
                 finishJob(job);
             }
+        };
+        const fetchProfileHtmlFallback = () => {
+            let done = false;
+            const finish = (html, xhr, textStatus, failed) => {
+                if (done || settled || _job !== job) return;
+                done = true;
+                let classified;
+                try {
+                    classified = failed
+                        ? classifyBoardFetch(undefined, xhr, textStatus)
+                        : classifyProfileHtml(html, xhr, steamID);
+                } catch {
+                    classified = { ok: false, state: 'error', reason: t('unknownError') };
+                }
+                deliver(classified);
+            };
+            try {
+                $.ajax({
+                    url: `https://steamcommunity.com/profiles/${steamID}/`,
+                    type: 'GET', dataType: 'html', timeout: 25000
+                }).done((html, _textStatus, xhr) => {
+                    finish(html, xhr, '', false);
+                }).fail((xhr, textStatus) => {
+                    finish(undefined, xhr, textStatus, true);
+                });
+            } catch {
+                finish(undefined, undefined, '', true);
+            }
+        };
+        const settle = () => {
+            if (settled || _job !== job) return;
+            if (isPrivateProfileRenderFailure(response, failedXhr)) {
+                fetchProfileHtmlFallback();
+                return;
+            }
+            let classified;
+            try {
+                classified = classifyBoardFetch(response, failedXhr, failureType);
+            } catch {
+                classified = { ok: false, state: 'error', reason: t('unknownError') };
+            }
+            deliver(classified);
         };
         try {
             $.ajax({
@@ -5536,6 +5647,14 @@
                 afterBoardSettle();
                 return;
             }
+            if (boardRes.state === 'unavailable') {
+                // 主页 HTML 确认私密或无留言板：跳过、不写任何记录，也不计入连续读板失败。
+                job.skipped++;
+                job.consecutiveBoardErr = 0;
+                appendLog(t('logBoardUnavailableSkip', { prefix, reason: escapeHtml(boardRes.reason) }));
+                afterBoardSettle();
+                return;
+            }
             // 读板失败：保守跳过，不写 SentStore / FailedStore，连续两条即暂停。
             job.skipped++;
             job.consecutiveBoardErr++;
@@ -5717,6 +5836,13 @@
                 job.rejected++;
                 setJobStop(job, 'stopAuth');
                 appendLog(t('logPostAuth', { prefix, reason: escapeHtml(boardRes.reason) }));
+                afterVerifySettle();
+                return;
+            }
+            if (boardRes.state === 'unavailable') {
+                // 主页 HTML 确认私密或无留言板：保持待核实，不计入连续读板失败。
+                job.uncertain++;
+                appendLog(t('logVerifyUnavailable', { prefix, reason: escapeHtml(boardRes.reason) }));
                 afterVerifySettle();
                 return;
             }
