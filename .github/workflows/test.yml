@@ -29,3 +29,6 @@ jobs:
 
       - name: Run offline test suites (regression, UX, i18n)
         run: npm test
+
+      - name: Test guide and launch methods in Chrome
+        run: node --test --test-reporter=spec tests/start.test.cjs

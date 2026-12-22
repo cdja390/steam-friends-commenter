@@ -1,0 +1,221 @@
+'use strict';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+
+const start = 'https://cdja390.github.io/steam-friends-commenter/';
+const friends = 'https://steamcommunity.com/id/offline/friends/';
+const wrong = 'https://steamcommunity.com.invalid/id/offline/friends/';
+const filename = 'steam-friends-commenter.user.js';
+const read = file => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
+const source = read(filename);
+const jquery = read(require.resolve('jquery'));
+const assets = new Map([
+    [start, ['text/html', read('index.html')]],
+    [start + 'docs/start.js', ['application/javascript', read('docs/start.js')]],
+    [start + 'docs/start.css', ['text/css', read('docs/start.css')]],
+    [start + filename, ['application/javascript', source]]
+]);
+const fixture = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Steam 好友列表</title>
+<style>.manage_friend_actions_ctn{display:none} #manage_friends.managing .manage_friend_actions_ctn{display:block}</style>
+<main class="pagecontent">
+<div class="friends_nav"><a class="active" data-navid="friends"></a><a data-navid="blocked"></a></div>
+<div id="manage_friends"><div class="row"></div><div class="manage_friend_actions_ctn"></div>
+<div class="friends_content"><div class="friend_block_v2 online" data-steamid="12345000000000001">
+<input type="checkbox"><span class="friend_block_name">PlayerOne</span></div></div></div></main>
+<script src="/jquery.js"></script><script>
+window.$J = window.jQuery;
+window.g_steamID = '12345999999999998'; window.g_sessionID = 'offline';
+window.ToggleManageFriends = () => document.getElementById('manage_friends').classList.toggle('managing');
+window.attempts = 0;
+$J.ajax = () => { window.attempts++; return $J.Deferred().promise(); };
+</script>`;
+for (const url of [friends, wrong]) {
+    assets.set(url, ['text/html', fixture]);
+    assets.set(new URL('/jquery.js', url).href, ['application/javascript', jquery]);
+}
+
+let browser;
+before(async () => {
+    const candidates = [
+        process.env.CHROME_PATH,
+        ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
+            .map(dir => path.join(dir, 'Google/Chrome/Application/chrome.exe')),
+        '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'
+    ];
+    browser = await chromium.launch({
+        executablePath: candidates.find(p => p && fs.existsSync(p)),
+        headless: true, args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND']
+    });
+});
+after(async () => browser?.close());
+
+async function offlinePage(t, failOnce = false) {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const errors = [];
+    t.after(async () => {
+        await ctx.close();
+        assert.deepEqual(errors, []);
+    });
+    await ctx.route('**/*', route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const key = url.origin + url.pathname;
+        const asset = assets.get(key);
+        if (!asset || request.method() !== 'GET') {
+            errors.push(`${request.method()} ${key.slice(0, 160)}`);
+            return route.abort();
+        }
+        if (failOnce && key === start + filename) {
+            failOnce = false;
+            return route.fulfill({ status: 503, body: 'offline' });
+        }
+        return route.fulfill({ contentType: asset[0] + '; charset=utf-8', body: asset[1] });
+    });
+    await ctx.routeWebSocket(/.*/, socket => {
+        errors.push('WebSocket');
+        return socket.close();
+    });
+    await ctx.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { async writeText(text) { window.copied = text; } }
+        });
+        document.addEventListener('copy', event => event.preventDefault(), true);
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(12000);
+    page.on('dialog', dialog => dialog.dismiss());
+    page.on('pageerror', error => errors.push(error.message.slice(0, 160)));
+    return page;
+}
+
+async function copy(page, kind) {
+    await page.evaluate(() => { window.copied = null; });
+    await page.locator('#copy-' + kind).click();
+    await page.waitForFunction(() => typeof window.copied === 'string' && window.copied.length > 0);
+    return page.evaluate(() => window.copied);
+}
+
+async function execute(page, kind, text) {
+    await page.evaluate(({ kind, text }) => {
+        if (kind === 'bookmark') {
+            const link = document.createElement('a');
+            link.href = text;
+            document.body.append(link);
+            link.click();
+            link.remove();
+        } else if (kind === 'console') {
+            (0, eval)(text);
+        } else {
+            const script = document.createElement('script');
+            script.textContent = text;
+            document.head.append(script);
+        }
+    }, { kind, text });
+}
+
+for (const kind of ['console', 'bookmark', 'userscript']) {
+    test(`${kind}：离线启动、重复执行只显示一个面板且不发送`, async t => {
+        const page = await offlinePage(t);
+        let text = source;
+        if (kind !== 'userscript') {
+            await page.goto(start);
+            text = await copy(page, kind);
+            // 只断言布尔值，避免失败时输出整个脚本或书签。
+            if (kind === 'console') {
+                assert.ok(text.includes(source.trim()), '控制台代码未包含当前用户脚本');
+            } else {
+                assert.ok(text.startsWith('javascript:') && text.length >= source.trim().length, '书签格式或长度异常');
+                assert.ok(text === await page.locator('#bookmark-link').getAttribute('href'), '书签与复制内容不一致');
+            }
+        }
+        const panels = page.locator('[id="fp_poster_gui"]');
+        await page.goto(friends);
+        await execute(page, kind, text);
+        await panels.waitFor();
+        await execute(page, kind, text);
+        // 原脚本在 1200 ms 后才开始初始化，已有面板不能作为第二次启动完成的信号。
+        await page.waitForTimeout(2200);
+        assert.equal(await panels.count(), 1);
+        assert.equal(await page.evaluate(() => window.attempts), 0);
+        if (kind !== 'userscript') {
+            await page.goto(wrong);
+            await execute(page, kind, text);
+            await page.waitForTimeout(2200);
+            assert.equal(page.url(), wrong);
+            assert.equal(await panels.count(), 0);
+            assert.equal(await page.evaluate(() => window.attempts), 0);
+        }
+    });
+}
+
+test('手动入口和油猴同时运行也只注册一次，导航仍可用', async t => {
+    const page = await offlinePage(t);
+    await page.goto(start);
+    const manual = await copy(page, 'console');
+    const bookmark = await copy(page, 'bookmark');
+    assert.ok(decodeURIComponent(bookmark.slice('javascript:'.length)) === manual);
+    assert.equal(await page.locator('#version').textContent(), 'v' + require('../package.json').version);
+    assert.equal(await page.locator('pre, textarea, code').count(), 0);
+    for (const id of ['console', 'bookmark', 'userscript']) {
+        await page.locator(`nav a[href="#${id}"]`).click();
+        assert.equal(await page.evaluate(() => location.hash), '#' + id);
+        await page.locator('#' + id).waitFor();
+    }
+    await page.goto(friends);
+    await page.evaluate(() => {
+        const add = window.addEventListener;
+        window.storageListeners = 0;
+        window.addEventListener = function (type, ...rest) {
+            if (type === 'storage') window.storageListeners++;
+            return add.call(this, type, ...rest);
+        };
+    });
+    await execute(page, 'userscript', source);
+    await execute(page, 'console', manual);
+    await execute(page, 'bookmark', bookmark);
+    await page.locator('#fp_poster_gui').waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => window.storageListeners), 1);
+    assert.equal(await page.evaluate(() => window.attempts), 0);
+});
+
+test('剪贴板被拒后尝试备用复制，失败时提供提示并清理临时控件', async t => {
+    const page = await offlinePage(t);
+    await page.goto(start);
+    await page.evaluate(() => {
+        navigator.clipboard.writeText = async () => { throw new Error('Denied'); };
+        document.execCommand = name => {
+            if (name !== 'copy') return false;
+            window.copied = document.activeElement.value;
+            return true;
+        };
+    });
+    assert.ok((await copy(page, 'console')).includes(source.trim()));
+    await page.evaluate(() => { document.execCommand = () => false; });
+    await page.locator('#copy-bookmark').click();
+    await page.locator('#bookmark-status', { hasText: '复制失败' }).waitFor();
+    assert.equal(await page.locator('textarea').count(), 0);
+});
+
+test('安装链接指向 raw 主分支', async t => {
+    const page = await offlinePage(t);
+    await page.goto(start);
+    const install = await copy(page, 'install');
+    assert.ok(install === await page.locator('#install-link').getAttribute('href'), '安装链接与复制内容不一致');
+    assert.ok(['main', 'refs/heads/main'].some(branch =>
+        install === `https://raw.githubusercontent.com/cdja390/steam-friends-commenter/${branch}/${filename}`
+    ), '安装链接未指向 raw 主分支');
+});
+
+test('手机宽度下用户脚本加载失败后可重试，页面无横向溢出', async t => {
+    const page = await offlinePage(t, true);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(start);
+    await page.locator('#retry').click();
+    assert.ok((await copy(page, 'console')).includes(source.trim()), '重试后未取得当前脚本');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '页面横向溢出');
+});

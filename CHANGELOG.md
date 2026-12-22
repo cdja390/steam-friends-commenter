@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.5.0] - 2026-12-22
+
+- 增加 [使用导航](https://cdja390.github.io/steam-friends-commenter/)。可一键复制 F12 控制台代码、拖动或复制自带脚本的书签，也可直接安装油猴版或复制安装链接。
+- 三个入口共用同一份脚本。手动入口检查 Steam 好友页，同一页面重复启动不会再次注册监听器。
+- 增加离线 Chrome 测试，覆盖三种入口、复制内容、错误域名、移动端布局及加载失败重试。
+
 ## [3.4.2] - 2026-12-22
 
 - 修复 Steam 好友页因 Prototype.js 覆盖 `Array.prototype.entries` 导致预览渲染和发送确认抛出错误、无法发送的问题。相关循环改为普通索引循环。
@@ -87,3 +93,5 @@
 
 ## [2.8.9] - 2026-12-05 (Internal)
 - 新增按登录账号隔离存储、跨标签 Web Locks / IndexedDB 互斥锁、发件前在途持久化恢复、HTTP 403/5xx/超时待核实防重复（方案 C）及局部好友列表合并优化。
+
+[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)

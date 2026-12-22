@@ -1,9 +1,23 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
 [![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-3.4.2-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md#342---2026-12-22)
+[![Version](https://img.shields.io/badge/version-3.5.0-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.5.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
+
+## [打开使用导航，选择一种启动方式](https://cdja390.github.io/steam-friends-commenter/)
+
+用电脑浏览器登录 Steam，打开 [我的好友列表](https://steamcommunity.com/my/friends/)。三种方式使用同一份脚本，选一种即可。用户无需安装 Node.js 或配置 API 密钥。
+
+| 使用场景 | 打开对应步骤 | 刷新好友页后 |
+| --- | --- | --- |
+| 先试一次，不装扩展 | [F12 · 一键复制代码](https://cdja390.github.io/steam-friends-commenter/#console) | 重新运行 |
+| 想用时点一下 | [书签 · 拖到书签栏或复制地址](https://cdja390.github.io/steam-friends-commenter/#bookmark) | 再点一次书签 |
+| 每次打开都用 | [油猴 · 安装或复制链接](https://cdja390.github.io/steam-friends-commenter/#userscript) | 自动加载面板 |
+
+**启动不会自动发送。** 首次使用请只选一位好友，先核对预览和收件人。草稿、发送记录和排除名单保存在当前浏览器的 Steam 社区站点存储中。
+
+[详细使用说明](#三种启动方式) · [界面预览](#界面预览-screenshots) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/cdja390/steam-friends-commenter/issues)
 
 面向 Steam 好友列表页的开源批量留言 UserScript（MIT 协议），专为**防重复发送、多账号隔离、跨标签页串行锁**以及**流畅的日常勾选体验**而设计，**仅用于 Steam 好友之间相互留言问候**。
 
@@ -55,20 +69,37 @@
 
 ---
 
-## 安装与迁移说明
+## 三种启动方式
 
-### 1. 安装环境
-* **浏览器扩展**：[Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)
-* **适用页面**：`https://steamcommunity.com/id/<你的ID>/friends/` 或 `https://steamcommunity.com/profiles/<17位SteamID>/friends/`
-* **Steam 语言支持**：当前脚本 UI 与回执分类完整支持 **简体中文** 与 **English** Steam 界面；非中/英文 `<html lang>` 默认显示英文 UI，若连续出现两条未识别拒绝，脚本会自动保守暂停。
+请在电脑浏览器打开自己的 Steam 社区「好友」列表，等列表加载完。只运行自己信任的代码。不要向任何人提供密码、Cookie 或登录信息。
 
-### 2. 安装入口
-* **Greasy Fork 一键安装（推荐）**：前往 [Greasy Fork (#609472)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B) 点击「安装此脚本」（或直接访问 [安装直链](https://update.greasyfork.org/scripts/609472/Steam%20%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B.user.js)）。
-* **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)（更新日志见 [CHANGELOG.md](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md)）
-* **唯一公开脚本入口**为 [`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.4.2）。
-* **GitHub Raw 直装**：直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
+### F12 免安装版
 
-### 3. 从旧版（2.8.x / 2.9.0）迁移
+1. 到 [控制台入口](https://cdja390.github.io/steam-friends-commenter/#console) 点击「复制控制台代码」。
+2. 切回 [好友列表](https://steamcommunity.com/my/friends/)，按 **F12** 并选择 **Console（控制台）**。在输入区粘贴后按回车，稍等约两秒。
+3. 如果浏览器发出安全警告，请停止粘贴，改选油猴版。若复制按钮不可用，可在 [源文件](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js) 顶部使用 GitHub 自带的复制按钮。
+
+### 书签快捷版
+
+1. 在 Chrome 或 Edge 中按 **Ctrl + Shift + B** 可显示书签栏。进入 [书签入口](https://cdja390.github.io/steam-friends-commenter/#bookmark)，把「Steam 好友留言」拖到书签栏。
+2. 拖动不方便时，点「复制完整书签地址」，右键书签栏新建书签，将内容粘贴到书签的「网址」栏并保存。不要粘贴到浏览器地址栏。
+3. 切回 [好友列表](https://steamcommunity.com/my/friends/)，点击保存的书签。书签内含保存时的完整脚本，更新时请重新保存。浏览器若截断长书签或限制运行，请选 F12 或油猴版。
+
+### 油猴自动加载版
+
+1. 安装一个脚本管理器，可选 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)。如果扩展提示需要用户脚本权限，请按扩展说明启用。
+2. 到 [油猴入口](https://cdja390.github.io/steam-friends-commenter/#userscript) 点击「安装油猴脚本」并在管理器确认。也可复制安装链接，在管理器中选择从网址安装。已有旧版时请先停用旧脚本。
+3. 打开或刷新 [好友列表](https://steamcommunity.com/my/friends/)。确认管理器已允许脚本在 Steam 社区运行。更新可通过管理器检查，或重新访问安装入口。
+
+可选来源为 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609472)，该页面的版本以其实际发布记录为准。GitHub 版使用 [主分支脚本](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js)。请勿同时启用两个来源。
+
+### 看见面板后
+
+点击 Steam 的「管理好友」，勾选一位好友，填写留言并检查预览。点击「向已选好友发送留言」，核对确认框中的人数和内容，确认后才会发送。只想试用时可取消。遇到「待核实」请先查看对方留言板，避免重复发送。
+
+如果面板没有出现，请检查当前地址是否为自己的 `/id/昵称/friends/` 或 `/profiles/17位SteamID/friends/`，确认网页已登录且允许站点存储，再刷新并用一种方式重新启动。
+
+### 从旧版（2.8.x / 2.9.0）迁移
 * 本脚本刻意保留了 `fp_selected_ids`、`fp_sent_ids`、`fp_failed_ids`、`fp_excluded_ids`、`fp_known_ids`、`fp_schemes`、`fp_delay_sec` 等本地存储键名与导出 JSON 格式，**装入本脚本后会自动继承原有记录**。
 * 由于本脚本使用独立 `@name` 与 `@namespace`，**安装前请先在脚本管理器中停用或卸载旧版脚本**，避免两个版本同时注入操作面板。
 
@@ -120,3 +151,5 @@ npm run test:all    # 一次执行语法检查、jsdom 和 Chrome 测试
 
 * 本项目按 **[MIT License](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)** 开源发布（Author: `QALAN`）；发布或再分发时请自行核实所含全部衍生/重构代码均符合开源授权要求。
 * 最初功能思路与早期灵感来源于 **Royalgamer06 / Revadike** 在 Greasy Fork 发布的 [Steam Community - Friends Poster (#26001)](https://greasyfork.org/en/scripts/26001-steam-community-friends-poster)（原页面未标注开源协议），特此致谢。
+
+[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)
