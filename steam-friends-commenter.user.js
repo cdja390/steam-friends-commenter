@@ -376,8 +376,13 @@
             logClearedSel: '已清除当前工作选取（发送、失败与不可留言记录均保留，方案未删除）',
             staleSelBtn: '清理已失效 {n}',
             staleSelTitle: '有 {n} 位已保存的选取不在当前好友列表中（可能已被删除好友或尚未加载），点击仅从选取中移除这些 ID',
-            confirmCleanStale: '从当前选取中移除 {n} 位不在当前好友列表中的已失效 ID？\n（仅移除这些选取，其余选取与发送、失败、不可留言记录都不变）',
+            confirmCleanStale: '从当前选取中移除以下 {n} 位不在当前好友列表中的已失效 ID？\n{list}\n（仅移除这些选取，其余选取与发送、失败、不可留言记录都不变；清理后可在日志中撤销）',
             logCleanedStale: '已从选取中移除 {n} 位已失效的 ID（其余选取与发送记录不变）',
+            staleSelBtnWaiting: '清理已失效（待列表加载完）',
+            staleSelWaitingTitle: '好友列表尚未确认完整加载（仍在加载、只加载了一部分或读不到好友总数），暂不能清理，以免误删有效选取',
+            logStaleNotComplete: '好友列表尚未确认完整加载，未清理任何选取；请等列表加载完成后重试',
+            undoStaleLink: '[撤销清理]',
+            logUndoStale: '已撤销清理，恢复 {n} 位选取',
             selectNewBtn: '勾选新好友 ({n})',
             selectNewTitle: '勾选首次出现的新好友（不含排除名单）；新好友在手动选取模式下不会被自动勾选',
             logSelectedNew: '已勾选 {n} 位新好友（排除名单中的新好友不会勾选）',
@@ -385,6 +390,9 @@
             confirmResetBoardWindow: '⚠️ 发前读板当前为「{mode}」：开启新一轮后，该时间窗内已留言过的好友在发送前仍会被读板跳过。',
             confirmResetBoardWindowSwitch: '确定 = 开启新一轮，并把发前读板切换为「{same}」；取消 = 保持当前设置，不开启新一轮。',
             logResetBoardSwitched: '已将发前读板切换为「{same}」，连续节日发送不会再因时间窗被整批跳过',
+            resetRoundKeepBtn: '开启新一轮，保留原判重设置（{mode}）',
+            resetRoundSwitchBtn: '开启新一轮，切换为「{same}」',
+            resetRoundCancelBtn: '取消操作',
             confirmBoardCheckOffTip: '提示：发前读板防重当前为关闭；若曾清除记录或更换浏览器，建议开启「同文案跳过」以避免重复留言。',
             resolvedConfirmed: '✓ 已确认送达',
             resolvedSkipped: '⏭️ 已跳过',
@@ -601,6 +609,7 @@
             logBoardReadErrSkip: '{prefix} ⚠️ 留言板读取失败，已跳过且未写入任何记录（连续两条会暂停）：{reason}',
             stopBoardReadFailed: '已暂停，连续两条留言板读取失败，请稍后重试',
             resolvedBoardDup: '⏭️ 读板判重跳过',
+            logBoardDupKeepUncertain: '{prefix} ⏭️ 留言板有相同或近期留言（{mode}），为避免重复未补发；但未能按派发记录确认本次留言已送达，仍保留「待核实」，请人工核对或使用「一键核验」',
             linkVerifyUncertain: '🔍 一键核验待核实 {n} 条',
             confirmVerifyUncertain: '将核验 {n} 条「回执待核实」记录，逐个读取好友最近 6 条留言，间隔 {sec} 秒{est}。\n仅确认派发后 5 分钟内与实际发送内容一致的本人留言。时间戳缺失或无法匹配时保留待核实。\n\n确定开始？',
             verifyManual: '有 {n} 条记录缺少可用的派发凭据，请打开好友主页核对，确认后再标记已送达。',
@@ -834,8 +843,13 @@
             logClearedSel: 'Cleared active selection (sent, failed and comment-denied records kept; saved profiles kept)',
             staleSelBtn: 'Clean {n} stale',
             staleSelTitle: '{n} saved selection ID(s) are not in the current friends list (unfriended or not loaded yet); click to remove only those IDs from the selection',
-            confirmCleanStale: 'Remove {n} stale ID(s) that are not in the current friends list from the selection?\n(Only those IDs are removed; other selections and sent, failed and comment-denied records stay unchanged.)',
+            confirmCleanStale: 'Remove these {n} stale ID(s) that are not in the current friends list from the selection?\n{list}\n(Only those IDs are removed; other selections and sent, failed and comment-denied records stay unchanged. You can undo from the log afterwards.)',
             logCleanedStale: 'Removed {n} stale ID(s) from the selection (other selections and sent records unchanged)',
+            staleSelBtnWaiting: 'Clean stale (waiting for list)',
+            staleSelWaitingTitle: 'The friends list is not confirmed fully loaded (still loading, partially loaded, or total count unavailable); cleanup is disabled to avoid removing valid selections',
+            logStaleNotComplete: 'Friends list is not confirmed fully loaded; no selection was removed. Retry after the list finishes loading',
+            undoStaleLink: '[Undo cleanup]',
+            logUndoStale: 'Cleanup undone; restored {n} selection(s)',
             selectNewBtn: 'Select {n} new',
             selectNewTitle: 'Select friends seen for the first time (excluding the exclusion list); new friends are not auto-selected in manual selection mode',
             logSelectedNew: 'Selected {n} new friend(s) (new friends on the exclusion list are not selected)',
@@ -843,6 +857,9 @@
             confirmResetBoardWindow: '⚠️ Board check is currently "{mode}": after starting a new round, friends commented within that window will still be skipped by the board check.',
             confirmResetBoardWindowSwitch: 'OK = start the new round and switch board check to "{same}"; Cancel = keep current settings and do not start a new round.',
             logResetBoardSwitched: 'Board check switched to "{same}", so back-to-back holiday sends will not be skipped wholesale by the time window',
+            resetRoundKeepBtn: 'Start new round, keep current board check ({mode})',
+            resetRoundSwitchBtn: 'Start new round, switch to "{same}"',
+            resetRoundCancelBtn: 'Cancel',
             confirmBoardCheckOffTip: 'Tip: pre-send board check is OFF; if records were cleared or you switched browsers, enabling "Skip if exact same in last 6" helps avoid duplicate comments.',
             resolvedConfirmed: '✓ Confirmed sent',
             resolvedSkipped: '⏭️ Skipped',
@@ -1059,6 +1076,7 @@
             logBoardReadErrSkip: '{prefix} ⚠️ Board read failed; skipped without writing any record (2 in a row will pause): {reason}',
             stopBoardReadFailed: 'Paused after 2 consecutive board read failures; please retry later',
             resolvedBoardDup: '⏭️ Skipped by board check',
+            logBoardDupKeepUncertain: '{prefix} ⏭️ Board already holds the same or a recent comment ({mode}); not resent to avoid duplicates. The pending comment could not be confirmed by its dispatch record, so it stays pending verification — check manually or use Verify Pending',
             linkVerifyUncertain: '🔍 Auto-verify {n} pending',
             confirmVerifyUncertain: 'Verify {n} pending-verification record(s)?\nReads the latest 6 profile comments for each friend, {sec}s interval{est}. Only your exact outgoing message posted within 5 minutes of dispatch qualifies. Missing timestamps or mismatches stay pending.\n\nStart now?',
             verifyManual: 'No usable dispatch details for {n} record(s). Check each profile before confirming delivery.',
@@ -1300,6 +1318,72 @@
     const KnownStore = idStore(KNOWN_KEY);
     // 首次出现时尚未被见过的好友（用于手动选取模式下提示 / 一键勾选新好友）。
     const NewFriendStore = idStore(NEW_FRIENDS_KEY);
+    // 基线已建立、但出现时好友列表尚未加载完整的好友：等列表完整后再判定是否为新好友。
+    const KnownPendingStore = idStore('fp_known_pending_ids');
+
+    /* 好友列表完整性：Steam 好友页把好友总数写在页面全局 g_rgCounts.cFriends，
+       InitFriends 后也会显示在左侧菜单 #menu_friends_ct。只有页面上的好友卡片数与总数一致时，
+       才认为列表已完整加载；总数读不到时视为无法确认。 */
+    function expectedFriendCount() {
+        try {
+            const counts = window.g_rgCounts;
+            const raw = counts && typeof counts === 'object' ? counts.cFriends : undefined;
+            if (raw !== undefined && raw !== null && raw !== '' && Number.isInteger(Number(raw)) && Number(raw) >= 0) {
+                return Number(raw);
+            }
+        } catch { /* 页面全局不可读时改看菜单计数 */ }
+        const menu = document.getElementById('menu_friends_ct');
+        const text = String(menu?.textContent || '').replace(/[^\d]/g, '');
+        return text ? Number(text) : null;
+    }
+
+    function isFriendListComplete() {
+        const expected = expectedFriendCount();
+        if (expected === null || !dataAccount) return false;
+        const loaded = currentFriendIdSet().size;
+        // 总数为 0 时页面可能仍在加载，不能据此确认完整。
+        return expected > 0 && loaded >= expected;
+    }
+
+    /* 已知名单基线：'1' 已建立；'0' 首次使用、等待列表完整后再建立。
+       旧版本没有该标记：已有已知名单视为已建立基线，否则按首次使用处理。 */
+    function knownBaselineEstablished() {
+        if (!dataAccount) return false;
+        const raw = localStorage.getItem(scoped('fp_known_baseline'));
+        if (raw === '1') return true;
+        if (raw === '0') return false;
+        return KnownStore.load().size > 0;
+    }
+
+    function setKnownBaseline(established) {
+        localStorage.setItem(scoped('fp_known_baseline'), established ? '1' : '0');
+    }
+
+    /* 列表完整时：首次基线把当前全部好友记为已知（不标新）；待定好友此时仍不在已知名单中的才是新好友。 */
+    function syncKnownFriends(extraIds = []) {
+        if (!dataAccount || !accountMatches()) return;
+        const complete = isFriendListComplete();
+        if (!knownBaselineEstablished()) {
+            if (localStorage.getItem(scoped('fp_known_baseline')) !== '0') setKnownBaseline(false);
+            if (!complete) return;
+            const known = KnownStore.load();
+            currentFriendIdSet().forEach(id => known.add(id));
+            for (const id of extraIds) known.add(id);
+            KnownStore.replace(known);
+            setKnownBaseline(true);
+            return;
+        }
+        if (!complete) return;
+        const pending = KnownPendingStore.load();
+        if (!pending.size) return;
+        const known = KnownStore.load();
+        const present = currentFriendIdSet();
+        const freshNew = [...pending].filter(id => present.has(id) && !known.has(id));
+        for (const id of pending) known.add(id);
+        KnownStore.replace(known);
+        KnownPendingStore.clear();
+        if (freshNew.length) NewFriendStore.addMany(freshNew);
+    }
 
     const FailedStore = {
         load(strict = false) { return new Map(readList(FAILED_KEY, strict)); },
@@ -2223,7 +2307,59 @@
         _restoring = false;
     }
 
-    function resetRoundProgress() {
+    /* 开启新一轮 + 时间窗读板：三选一对话框（保留原判重 / 切换为同文案 / 取消）。
+       复用资料弹窗的样式与键盘处理：Esc 取消，Tab 在按钮间循环，关闭后焦点回到触发按钮。 */
+    function chooseResetRoundBoardOption(lines, trigger) {
+        return new Promise(resolve => {
+            document.getElementById('fp_reset_modal')?.remove();
+            const boardMode = getBoardCheckMode();
+            const $modal = $(`
+            <div id="fp_reset_modal">
+                <section class="fp-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="fp_reset_title" aria-describedby="fp_reset_desc">
+                    <h2 id="fp_reset_title">${escapeHtml(t('confirmResetTitle'))}</h2>
+                    <div id="fp_reset_desc">${lines.map(line => `<div>${escapeHtml(line)}</div>`).join('')}
+                        <div>${escapeHtml(t('confirmResetBoardWindow', { mode: boardCheckModeLabel(boardMode) }))}</div></div>
+                    <div class="fp-pm-row fp-reset-options">
+                        <button id="fp_reset_keep" type="button">${escapeHtml(t('resetRoundKeepBtn', { mode: boardCheckModeLabel(boardMode) }))}</button>
+                        <button id="fp_reset_switch" type="button">${escapeHtml(t('resetRoundSwitchBtn', { same: boardCheckModeLabel('same') }))}</button>
+                        <button id="fp_reset_cancel" type="button">${escapeHtml(t('resetRoundCancelBtn'))}</button>
+                    </div>
+                </section>
+            </div>`).appendTo(document.body);
+            const modal = $modal[0];
+            let done = false;
+            const finish = (choice) => {
+                if (done) return;
+                done = true;
+                modal.remove();
+                if (trigger?.isConnected) trigger.focus();
+                resolve(choice);
+            };
+            $modal.on('click', function (e) {
+                if (e.target === this) finish('cancel');
+            }).on('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    finish('cancel');
+                    return;
+                }
+                if (e.key !== 'Tab') return;
+                const buttons = [...this.querySelectorAll('button')];
+                const first = buttons[0], last = buttons[buttons.length - 1];
+                if ((e.shiftKey && e.target === first) || (!e.shiftKey && e.target === last) || !buttons.includes(e.target)) {
+                    e.preventDefault();
+                    (e.shiftKey ? last : first).focus();
+                }
+            });
+            $('#fp_reset_keep').on('click', () => finish('keep'));
+            $('#fp_reset_switch').on('click', () => finish('switch'));
+            $('#fp_reset_cancel').on('click', () => finish('cancel'));
+            $('#fp_reset_keep')[0].focus();
+        });
+    }
+
+    async function resetRoundProgress() {
         const sent = SentStore.load();
         const failed = FailedStore.load();
         const notAllowed = [];
@@ -2245,6 +2381,7 @@
             }
             return;
         }
+        const trigger = document.getElementById('fp_reset_round');
         const lines = [
             t('confirmResetTitle'),
             t('confirmResetDone', { n: completedCount }),
@@ -2258,14 +2395,19 @@
             lines.push(t('confirmResetKeepNa', { n: notAllowed.length }));
         }
         // 时间窗读板不会因为开启新一轮而放行：连续节日（如冬至 → 圣诞）会被整批跳过。
+        // 由用户三选一：保留原判重设置、切换为同文案判重，或取消。
         const boardMode = getBoardCheckMode();
         const windowMode = boardMode === '1d' || boardMode === '7d' || boardMode === '30d';
+        let switchBoard = false;
         if (windowMode) {
-            lines.push(t('confirmResetBoardWindow', { mode: boardCheckModeLabel(boardMode) }));
-            lines.push(t('confirmResetBoardWindowSwitch', { same: boardCheckModeLabel('same') }));
+            const choice = await chooseResetRoundBoardOption(lines, trigger);
+            if (choice === 'cancel') return;
+            if (!accountMatches() || !isFriendsPage() || _posting) return;
+            switchBoard = choice === 'switch';
+        } else if (!confirm(lines.join('\n'))) {
+            return;
         }
-        if (!confirm(lines.join('\n'))) return;
-        if (windowMode) {
+        if (switchBoard) {
             $('#fp_board_check').val('same');
             savePrefs({ boardCheck: 'same' });
             appendLog(t('logResetBoardSwitched', { same: boardCheckModeLabel('same') }));
@@ -2565,6 +2707,15 @@
         if (!Number.isSafeInteger(record?.at) || record.at > now || now - record.at > 30 * 86400 ||
             typeof record.hash !== 'string' || !/^[0-9a-f]{16}$/.test(record.hash)) return null;
         return record;
+    }
+
+    /* 待核实回执核验：本人留言出现在派发后 5 分钟内，且正文校验值与实际派发内容一致。 */
+    function receiptConfirmsDelivery(id, comments, account) {
+        const receipt = loadReceipt(id);
+        return !!receipt && (comments || []).some(c =>
+            c.authorSteamId64 === account && c.text && Number.isSafeInteger(c.timestamp) &&
+            c.timestamp >= receipt.at && c.timestamp <= receipt.at + 300 &&
+            commentFingerprint(c.text) === receipt.hash);
     }
 
     // 保留原 fp_inflight 的字符串格式。只有在派发凭据和在途标记均落盘后才发出请求。
@@ -2884,22 +3035,32 @@
             const fresh = [...cards].filter(el => el.isConnected && getSteamId(el) && observed.get(el) !== getSteamId(el));
             if (!fresh.length) {
                 refreshCardBadges(cards);
+                refreshEdgeButtons();
                 return;
             }
-            const known = KnownStore.load();
             const selected = Store.load();
             const excluded = ExcludeStore.load();
-            const knownBefore = known.size;
             const selectedBefore = selected.size;
+            // 先按好友总数核对列表是否完整，并在完整时结束首次基线 / 结算待定好友，再判断新好友。
+            syncKnownFriends(fresh.map(getSteamId).filter(Boolean));
+            const known = KnownStore.load();
+            const baseline = knownBaselineEstablished();
+            const complete = isFriendListComplete();
             let visualChange = false;
             const namePairs = [];
             const freshNew = new Set();
+            const undecided = [];
             for (const el of fresh) {
                 const id = getSteamId(el);
-                const isNew = !known.has(id);
-                // 已知名单为空视为首次建立基线，不把全部好友都当作新好友。
-                if (isNew && knownBefore > 0) freshNew.add(id);
-                known.add(id);
+                // 基线未建立时已知名单可能仍为空，此时出现的好友都属于首次加载，不能按「新好友」自动勾选。
+                const isNew = baseline && !known.has(id) && !KnownPendingStore.load().has(id);
+                if (isNew && baseline) {
+                    // 列表未加载完整时无法区分「尚未加载的老好友」与真正的新好友：先记为待定。
+                    if (complete) freshNew.add(id);
+                    else undecided.push(id);
+                }
+                // 基线未建立（首次使用且列表尚未完整）或待定时不写入已知名单，等列表完整后再结算。
+                if (!undecided.includes(id) && (!isNew || baseline || complete)) known.add(id);
                 observed.set(el, id);
                 const name = extractCardName(el, false);
                 if (name) namePairs.push([id, name]);
@@ -2915,7 +3076,8 @@
                     visualChange = true;
                 }
             }
-            if (known.size !== knownBefore) KnownStore.replace(known);
+            KnownStore.replace(known);
+            if (undecided.length) KnownPendingStore.addMany(undecided);
             if (freshNew.size) NewFriendStore.addMany(freshNew);
             if (selected.size !== selectedBefore) Store.replace(selected);
             PublicNames.putMany(namePairs);
@@ -2952,6 +3114,7 @@
                     return;
                 }
                 attachCards(cards);
+                refreshEdgeButtons();
             });
             _listObserver.observe(_observedList, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-steamid'] });
         }
@@ -3405,6 +3568,56 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
+}
+#fp_reset_modal {
+    position: fixed;
+    inset: 0;
+    z-index: 10001;
+    display: grid;
+    place-items: center;
+    padding: 14px;
+    background: rgba(3, 10, 17, .78);
+    color: #c6d4df;
+    font: 13px/1.45 Arial, sans-serif;
+}
+#fp_reset_modal .fp-profile-dialog {
+    width: min(520px, 100%);
+    max-height: calc(100vh - 28px);
+    overflow: auto;
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    padding: 16px;
+    background: #172534;
+    border: 1px solid #486880;
+    border-radius: 6px;
+    box-shadow: 0 14px 55px #000a;
+}
+#fp_reset_modal h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+    color: #b9e4ff;
+}
+#fp_reset_modal .fp-reset-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+#fp_reset_modal button {
+    padding: 5px 10px;
+    border: 1px solid #3d5a73;
+    border-radius: 3px;
+    background: #2a475e;
+    color: #fff;
+    cursor: pointer;
+}
+#fp_reset_modal button:focus-visible {
+    outline: 2px solid #66c0f4;
+    outline-offset: 2px;
+}
+#fp_poster_gui button:disabled {
+    opacity: .55;
+    cursor: not-allowed;
 }
 #fp_pm_preview {
     padding: 7px;
@@ -4311,6 +4524,10 @@
             appendLog(t('logClearedSel'));
         }, true));
         $('#fp_clean_stale').on('click', whenIdle(cleanStaleSelection, true));
+        $('#fp_status').on('click', '.fp-undo-stale', whenIdle(function (e) {
+            e.preventDefault();
+            undoStaleCleanup();
+        }, true));
         $('#fp_select_new').on('click', whenIdle(selectNewFriends, true));
         $('#fp_clear_log').on('click', () => {
             _lastJobSummary = null;
@@ -4541,6 +4758,15 @@
         return [...Store.load()].filter(id => !present.has(id));
     }
 
+    const STALE_PREVIEW_LIMIT = 10;
+    // 最近一次清理掉的选取，供日志中的「撤销」恢复。
+    let _staleUndo = null;
+
+    function staleListText(ids) {
+        const shown = ids.slice(0, STALE_PREVIEW_LIMIT).map(friendDisplayText).join(t('previewJoiner'));
+        return shown + (ids.length > STALE_PREVIEW_LIMIT ? t('previewEtc', { total: ids.length }) : '');
+    }
+
     // 仍在当前好友列表中、尚未勾选且不在排除名单中的新好友。
     function selectableNewFriendIds() {
         if (!dataAccount) return [];
@@ -4555,13 +4781,22 @@
 
     function refreshEdgeButtons() {
         try {
+            syncKnownFriends();
             const $stale = $('#fp_clean_stale');
             if ($stale.length) {
-                const n = staleSelectedIds().length;
+                const missing = staleSelectedIds();
+                const n = missing.length;
+                // 只有确认好友列表已完整加载，缺失的选取才可信地视为已失效。
+                const complete = isFriendListComplete();
                 $stale.toggle(n > 0);
-                if (n > 0) {
+                $stale.prop('disabled', !complete);
+                $stale.attr('aria-disabled', String(!complete));
+                if (n > 0 && complete) {
                     $stale.find('span').text(t('staleSelBtn', { n }));
                     $stale.attr('title', t('staleSelTitle', { n }));
+                } else if (n > 0) {
+                    $stale.find('span').text(t('staleSelBtnWaiting'));
+                    $stale.attr('title', t('staleSelWaitingTitle'));
                 }
             }
             const $new = $('#fp_select_new');
@@ -4591,17 +4826,51 @@
     }
 
     function cleanStaleSelection() {
+        if (!isFriendListComplete()) {
+            refreshEdgeButtons();
+            appendLog(t('logStaleNotComplete'));
+            return;
+        }
         const stale = staleSelectedIds();
         if (!stale.length) {
             refreshEdgeButtons();
             return;
         }
-        if (!confirm(t('confirmCleanStale', { n: stale.length }))) return;
+        if (!confirm(t('confirmCleanStale', { n: stale.length, list: staleListText(stale) }))) return;
+        // 确认期间列表或选取可能变化：再次核对完整性，并只移除此刻仍失效且仍被选取的 ID。
+        if (!isFriendListComplete()) {
+            refreshEdgeButtons();
+            appendLog(t('logStaleNotComplete'));
+            return;
+        }
+        const stillStale = new Set(staleSelectedIds());
+        const remove = stale.filter(id => stillStale.has(id));
+        if (!remove.length) {
+            refreshEdgeButtons();
+            return;
+        }
         const selected = Store.load();
-        for (const id of stale) selected.delete(id);
+        for (const id of remove) selected.delete(id);
         Store.replace(selected);
+        _staleUndo = remove;
         updateCounter();
-        appendLog(t('logCleanedStale', { n: stale.length }));
+        appendLog(escapeHtml(t('logCleanedStale', { n: remove.length })) +
+            ` <a href="#" class="fp-undo-stale" style="color:#66c0f4;margin-left:6px;">${escapeHtml(t('undoStaleLink'))}</a>`);
+    }
+
+    function undoStaleCleanup() {
+        const ids = _staleUndo;
+        if (!ids || !ids.length) return;
+        _staleUndo = null;
+        cancelRestore();
+        markManual();
+        const selected = Store.load();
+        for (const id of ids) selected.add(id);
+        Store.replace(selected);
+        syncVisualFromStore();
+        updateCounter();
+        $('#fp_status').find('.fp-undo-stale').remove();
+        appendLog(t('logUndoStale', { n: ids.length }));
     }
 
     function selectNewFriends() {
@@ -4747,6 +5016,38 @@
             || /cannot post again|無法再次張貼/i.test(s);
     }
 
+    /* 读板兜底前的保守识别：覆盖更多语言 / 写法的限频与登录失效提示。只用于决定是否放弃主页兜底并暂停。 */
+    function looksRateLimitedText(text) {
+        const s = String(text || '');
+        return isRateLimitedError(s) ||
+            /too many requests|rate[\s_-]*limit|throttl|try again (?:later|in)|slow down|exceeded.{0,20}(?:limit|quota)/i.test(s) ||
+            /请求过多|請求過多|太多请求|太多請求|访问频繁|訪問頻繁|操作频繁|操作頻繁|请稍后(?:再试|重试)|請稍後(?:再試|重試)|稍后再试|稍後再試/.test(s) ||
+            /リクエストが多すぎ|しばらく(?:時間をおいて|してから)/.test(s) ||
+            /잠시 후|너무 많은 요청|나중에 다시/.test(s) ||
+            /слишком много запросов|попробуйте позже/i.test(s);
+    }
+
+    function looksLoginRequiredText(text) {
+        const s = String(text || '');
+        return /请先登录|請先登入|您必須(?:先)?登入|必須先登入|尚未登录|尚未登入|登录(?:状态)?已过期|登入(?:狀態)?已過期|please log in|\blog in to view\b|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i.test(s) ||
+            /please sign in|sign in to (?:continue|view)|log ?in to continue|login required|sign[- ]?in required|session (?:has )?expired|not signed in|unauthori[sz]ed|unauthenticated|authentication required|invalid session/i.test(s) ||
+            /请登录|請登入|需要登录|需要登入|登录失效|登入失效|会话已过期|會話已過期|重新登录|重新登入/.test(s) ||
+            /ログインしてください|ログインが必要|サインインしてください|ログインし直/.test(s) ||
+            /로그인|로그인이 필요/.test(s) ||
+            /войдите|необходимо войти|авторизуйтесь/i.test(s);
+    }
+
+    // 汇总错误响应里的全部文本字段（error / message / errmsg 等），避免只看某一个字段漏判。
+    function renderFailureTexts(body) {
+        if (typeof body === 'string') return [body];
+        if (!body || typeof body !== 'object') return [];
+        const out = [];
+        for (const key of ['error', 'errmsg', 'strError', 'message', 'msg', 'error_msg', 'errorMessage', 'description']) {
+            if (typeof body[key] === 'string' && body[key].trim()) out.push(postErrorText(body[key]));
+        }
+        return out;
+    }
+
     /* ══════════════════════════════════════════
        5a. 同源留言板读取（离线模板解析，绝不挂载到 document）
     ══════════════════════════════════════════ */
@@ -4828,7 +5129,7 @@
         const fallbackUnknown = t('unknownError');
         const reason = detail || (xhr && String(xhr.statusText || textStatus || '')) || fallbackUnknown;
         if (status === 429) return { ok: false, state: 'rate', reason: t('rate429Reason', { reason }) };
-        if (isRateLimitedError(reason)) return { ok: false, state: 'rate', reason };
+        if (isRateLimitedError(reason) || looksRateLimitedText(reason)) return { ok: false, state: 'rate', reason };
         if (status === 401) return { ok: false, state: 'auth', reason: `HTTP 401 ${reason}` };
         const loginPage = loginRedirect || (xhr && (/^https?:\/\/steamcommunity\.com\/login(?:[/?#]|$)/i.test(xhr.responseURL || '') ||
             /<form\b[^>]*(?:\bid=["']login_?form["']|\baction=["']\/login(?:[/?"']))/i.test(xhr.responseText || '')));
@@ -4842,7 +5143,9 @@
             if (isCommentNotAllowedError(detail, true)) return { ok: false, state: 'denied', reason: statusDetail };
             return { ok: false, state: 'error', reason: statusDetail };
         }
-        if (loginPage || loginError) return { ok: false, state: 'auth', reason };
+        if (loginPage || loginError || looksLoginRequiredText(detail) || looksLoginRequiredText(reason)) {
+            return { ok: false, state: 'auth', reason };
+        }
         return {
             ok: false,
             state: 'error',
@@ -4887,13 +5190,35 @@
         if (bodies.some(body => isPostSuccess(body))) return false;
         const failures = bodies.filter(isRenderFailureBody);
         if (!failures.length) return false;
-        const loginError = /请先登录|請先登入|您必須(?:先)?登入|必須先登入|尚未登录|尚未登入|登录(?:状态)?已过期|登入(?:狀態)?已過期|please log in|\blog in to view\b|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i;
         for (const body of failures) {
-            const text = postErrorText(body);
-            if (isRateLimitedError(text)) return false;
-            if (loginError.test(text) || boardLoginMarkup(text)) return false;
+            // 结构化字段：Steam 用 429 / 401 / 403 或对应的错误码表示限频与未登录。
+            for (const key of ['status', 'code', 'statusCode', 'errorCode', 'eresult']) {
+                const code = Number(body[key]);
+                if (code === 429 || code === 401 || code === 403 || code === 21 || code === 84) return false;
+            }
+            if (body.logged_in === false || body.loggedIn === false || body.bLoggedIn === false) return false;
+            const texts = renderFailureTexts(body);
+            if (!texts.length && postErrorText(body)) texts.push(postErrorText(body));
+            for (const text of texts) {
+                if (looksRateLimitedText(text)) return false;
+                if (looksLoginRequiredText(text) || boardLoginMarkup(text)) return false;
+            }
         }
         return true;
+    }
+
+    /* 放弃兜底时的分类：限频 → rate（暂停），登录失效 → auth（暂停）。 */
+    function classifyRenderRefusal(res, xhr) {
+        const bodies = [];
+        if (res && typeof res === 'object') bodies.push(res);
+        if (xhr?.responseJSON && typeof xhr.responseJSON === 'object') bodies.push(xhr.responseJSON);
+        const texts = bodies.flatMap(renderFailureTexts);
+        const status = xhr ? Number(xhr.status) || 0 : 200;
+        const codes = bodies.flatMap(body => ['status', 'code', 'statusCode', 'errorCode', 'eresult'].map(key => Number(body[key])));
+        if (status === 429 || codes.includes(429) || codes.includes(84) || texts.some(looksRateLimitedText)) {
+            return { ok: false, state: 'rate', reason: texts[0] || t('rate429Reason', { reason: 'HTTP ' + status }) };
+        }
+        return null;
     }
 
     /* 主页 HTML 兜底解析：同样只在离线 <template> 中解析，绝不挂载到 document。 */
@@ -4904,6 +5229,10 @@
         }
         const finalUrl = String(xhr?.responseURL || xhr?.getResponseHeader?.('X-Final-URL') || '');
         if (/\/login(?:[/?#]|$)/i.test(finalUrl)) {
+            return { ok: false, state: 'auth', reason: t('boardLoginRequired') };
+        }
+        // 页面脚本明确写出 g_steamID = false：会话已失效，即使主页仍显示留言区也按登录失效暂停。
+        if (/\bg_steamID\s*=\s*(?:false|null)\b/.test(html)) {
             return { ok: false, state: 'auth', reason: t('boardLoginRequired') };
         }
         const tpl = document.createElement('template');
@@ -4991,7 +5320,9 @@
             }
             let classified;
             try {
-                classified = classifyBoardFetch(response, failedXhr, failureType);
+                // 兜底因限频被放弃时按限频暂停，而不是当作普通读板失败跳过后继续。
+                classified = classifyRenderRefusal(response, failedXhr) ||
+                    classifyBoardFetch(response, failedXhr, failureType);
             } catch {
                 classified = { ok: false, state: 'error', reason: t('unknownError') };
             }
@@ -5859,6 +6190,16 @@
                     mode === 'same' ? enumerateSpintaxVariants(template, id, profile) : null);
                 if (duplicate) {
                     job.consecutiveRate = 0;
+                    // 「防重跳过」不等于「确认送达」：待核实记录只能由派发凭据（作者 + 派发时间 + 正文）核验后清除。
+                    // 只命中历史 / 其它留言时保留待核实状态，也不补发。
+                    if (job.uncertainIds.has(id) && isNetworkUncertainError(FailedStore.load(true).get(id)) &&
+                        !receiptConfirmsDelivery(id, boardRes.comments, job.account)) {
+                        job.uncertain++;
+                        appendLog(t('logBoardDupKeepUncertain', { prefix, mode: boardCheckModeLabel(mode) }));
+                        try { updateCounter(); } catch { /* 计数刷新失败不影响收尾 */ }
+                        afterBoardSettle();
+                        return;
+                    }
                     let saved = true;
                     // 先写已完成、再清失败记录：写入失败时绝不抹掉待核实的回执。
                     try {
@@ -6065,11 +6406,7 @@
                 job.consecutiveBoardErr = 0;
                 // 读板成功即视为限频已解除：429 → ok → 429 会重新开始冷却，而不是直接中止。
                 job.consecutiveRate = 0;
-                const receipt = loadReceipt(id);
-                const matched = receipt && boardRes.comments.some(c =>
-                    c.authorSteamId64 === job.account && c.text && Number.isSafeInteger(c.timestamp) &&
-                    c.timestamp >= receipt.at && c.timestamp <= receipt.at + 300 &&
-                    commentFingerprint(c.text) === receipt.hash);
+                const matched = receiptConfirmsDelivery(id, boardRes.comments, job.account);
                 if (matched) {
                     let saved = true;
                     // 先写已完成、再清失败记录：写入失败时绝不抹掉待核实的回执。

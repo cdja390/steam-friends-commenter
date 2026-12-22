@@ -23,7 +23,7 @@
 
 > **⚠️ 使用边界 / Intended Use**: 本脚本**仅限于好友间日常问候与祝福，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途**；详见 [免责声明 / DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)。
 
-> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, optional pre-send comment-board anti-duplicate reading (ordinary batch sends only — explicit single/batch retries bypass it), one-click verification of pending receipts, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)).
+> **English Summary**: An MIT-licensed Tampermonkey/Violentmonkey userscript for posting profile comments **strictly among Steam friends for friendly greetings** — featuring per-account isolated storage, cross-tab Web Locks / IndexedDB serialization, uncertain-receipt anti-duplicate protection, optional pre-send comment-board anti-duplicate reading (applies to ordinary batch sends and, when enabled, to explicit single/batch retries; a pending-verification record is cleared by a retry's board check only when the saved dispatch record confirms that comment was delivered, otherwise it stays pending), one-click verification of pending receipts, `{name}` public nickname templates, live progress/ETA countdown, and optional rate-limit cooldown. **Spam, abuse, and illegal use are strictly prohibited** (see [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)).
 
 ---
 
@@ -51,18 +51,23 @@
   * **EN**: Edit profiles from the pencil on each card and combine status, tag, and keyword filters. Custom messages take priority over tag templates and the global draft. `{alias}` uses your public salutation or the friend's public nickname. Private notes stay out of outgoing comments and are included in profile backups.
 * **3.3.0 读板防重与一键核验**
   * **发前读板防重**可选「同文案跳过」或按 24 小时、7 天、30 天查重，默认关闭。开启后，脚本会读取好友最近 6 条主页留言，读板成功后再次核对名单。此时已取消勾选、已排除或不再符合条件的好友不会收到本次留言。已发出的请求无法撤回。
-  * **读板只在普通批量发送时生效**：单条补发（`[单条补发]` / 失败列表单条重试）与「全部重试」等显式重试**绕过**读板直接发送；读板命中的好友仍占用本批次名额（与真实发送一起计入「单次上限」），不会额外补位，剩余人数继续留到下一批。
+  * **显式重试同样先读板**：开启读板后，单条补发（`[单条补发]` / 失败列表单条重试）与「全部重试」等显式重试也会先读对方最近 6 条留言，命中即跳过、不重发；读板关闭时重试保持直接发送。读板命中的好友仍占用本批次名额（与真实发送一起计入「单次上限」），不会额外补位，剩余人数继续留到下一批。
+  * **待核实记录不会被历史留言清掉**：补发「回执待核实」的好友时，若读板只命中相同或近期的历史留言，脚本不会补发，也不会把该好友标记为已完成，而是继续保留「待核实」。只有留言板上的本人留言符合该好友保存的派发记录（作者、派发后 5 分钟内、正文校验值一致）时，才会确认送达并清除待核实。
+  * **多语言读板兜底的保守处理**：读板接口返回 HTTP 200 且 `success:false` 时会改读主页 HTML；若错误文案（含 `message` 等字段、英/中/日/韩/俄等写法）或结构化状态码显示限频或登录失效，或主页 HTML 显示会话已失效，则不兜底并暂停，不会继续派发。
+  * **EN**: When board check is enabled, explicit single/batch retries also read the board first. A pending-verification record is only cleared if the saved dispatch record confirms delivery; a match on an older comment keeps it pending. Rate-limit or signed-out responses never fall through to the profile-page fallback.
   * **读板出错时**，明确拒评的 `403` 记为「不可留言」，登录失效会暂停发送。遇到超时、`5xx` 或整页结构无法识别时跳过该好友，连续两次失败会暂停。部分留言可能缺少可识别的作者或时间，发前查重可能漏判。
   * **一键核验待核实**只读取最近 6 条留言。脚本用近 30 天内本机保存的派发记录核对作者、时间和正文。仅当本人留言出现在派发后 5 分钟内，且正文合并空白后的校验值与实际派发内容一致时，才会标记为已完成。修改草稿、切换模板或重新抽取随机分支不会改变比对依据。
   * **人工核对**适用于没有派发记录的旧版或导入数据、时间戳缺失、超出时间范围和读板未命中的情况。打开好友主页查看留言和时间，确认无误后在失败列表点「确认已送达」。设备时钟偏差较大时也可能需要人工核对。
 * **3.2.0 交互升级**
   * **可折叠迷你栏**：标题栏右侧「收起 / 展开」按钮把模板、文案、快捷勾选、筛选、预览、日志与抽屉一并折叠，只留标题、状态胶囊、语言选择与进度条；偏好跨标签页同步，点击状态胶囊会自动展开。
-  * **单次发送上限**：留言间隔行新增「单次上限」（`不限` / `10` / `20` / `30` / `50` / `100`），超限部分留在选取中等待下一批，间隔提示、发送确认与收尾日志都会注明剩余人数。
+  * **单次发送上限**：留言间隔行新增「单次上限」（`不限` / `1` / `10` / `20` / `30` / `50` / `100`，选 `1` 可先安全试发 1 位），超限部分留在选取中等待下一批，间隔提示、发送确认与收尾日志都会注明剩余人数。
   * **卡片状态筛选**：「全部 / 待发 / 已选 / 失败 / 隐藏排除」五个胶囊只影响卡片显示（`.fp-filter-hidden`），不改动选取、排除与发送记录。
   * **随机文案与发前预览**支持 `{A|B|C}`，`{name|朋友}` 按昵称占位符解析。预览最多列出 10 位收件人，空闲时更改选取会同步刷新。预览是随机示例，实际派发时会重新抽取分支。
   * **真暂停 / 继续与桌面通知**：发送中可随时暂停（保留进度与跨标签锁、在途回执后不再派发）再继续；可选桌面通知在收尾时提示成功统计或停止原因。
 * **顺手的日常交互体验**
-  * **开启新一轮**：一键清空本轮已发送和可重发失败记录，同时**完整保留工作选取、排除名单、「回执待核实」与「不可留言」记录**。
+  * **开启新一轮**：一键清空本轮已发送和可重发失败记录，同时**完整保留工作选取、排除名单、「回执待核实」与「不可留言」记录**。若发前读板为 24 小时 / 7 天 / 30 天时间窗，会弹出三选一对话框：「开启新一轮，保留原判重设置」「开启新一轮，切换为同文案跳过」或「取消操作」（Esc 等同取消，Tab 在按钮间循环）。
+  * **清除全部选取**只取消勾选，保留已发送、失败、待核实与不可留言记录。「清理已失效」只在好友列表确认完整加载（页面好友卡片数不少于 Steam 给出的好友总数）后可用，否则按钮禁用；确认框会列出将移除的好友，清理后可在日志中点「撤销清理」恢复。
+  * **新好友提示**：首次使用时等好友列表完整加载后才建立已知名单基线，分批加载的已有好友不会被标成「新」。
   * **公开昵称与模板**使用好友卡中去掉 Steam 私人备注的公开昵称。旧缓存和失败 JSON 中的姓名只用于本地日志，不会填入 `{name}`、`{alias}` 或再次导出的失败文件。没有可用公开昵称时，建议用 `{name|朋友}` 指定默认称呼。保存或删除模板遇到存储故障时会提示失败。
   * **快捷勾选与纯 CSS 卡片角标**：支持「全选」「反选可见」「仅选在线/游戏中」「加选/减选当前可见」，并在卡片一角以纯 CSS 角标显示 `✓ 已发`、`🚫 排除`、`⚠️ 待核实`、`🔒 拒评`、`❌ 失败`。
   * **防丢草稿与挂机控制**：300ms 去抖自动保存草稿、`1000` 字上限提醒、`Ctrl/Cmd + Enter` 发送、进度条/每秒倒计时/`document.title` 状态同步，以及默认关闭的可选「随机浮动 ±20%」和「限频自动冷却 65 秒续发」。

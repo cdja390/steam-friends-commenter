@@ -345,7 +345,7 @@ for (const [route, nav, expected] of [
 }
 
 test('管理容器迟于全部就绪轮询才挂载，能恢复面板且等容器就绪才写存储', async t => {
-    const f = await fixture(t, { noHost: true, cards: [A], selected: [A], known: [] });
+    const f = await fixture(t, { noHost: true, cards: [A], selected: [A], known: [], beforeBoot: w => { w.g_rgCounts = { cFriends: 1 }; } });
     await f.advance(16000);
     assert.equal(f.find('#fp_poster_gui'), null);
     assert.deepEqual(f.read('fp_known_ids'), []);

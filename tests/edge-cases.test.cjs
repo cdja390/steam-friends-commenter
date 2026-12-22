@@ -171,18 +171,22 @@ test('清除全部选取只取消勾选，保留已发送、失败、待核实�
 });
 
 /* ── 4. 失效选取 ── */
+// 页面好友总数（Steam 的 g_rgCounts.cFriends）：列表完整加载的判定依据。
+const withCount = (n, extra = {}) => Object.assign({ beforeBoot: w => { w.g_rgCounts = { cFriends: n }; } }, extra);
+
 test('已失效选取：显示「清理已失效 N」，一键只移除不在列表中的 ID', async t => {
-    const f = await fixture(t, { selected: [A, B, C, D], cards: [A, B], sent: [C], failed: [[D, denied]] });
+    const f = await fixture(t, withCount(2, { selected: [A, B, C, D], cards: [A, B], sent: [C], failed: [[D, denied]] }));
     assert.equal(visible(f, '#fp_clean_stale'), true);
     assert.match(f.txt('#fp_clean_stale'), /清理已失效 2/);
     f.click('#fp_clean_stale');
-    assert.match(f.confirms.at(-1), /移除 2 位/);
+    assert.match(f.confirms.at(-1), /移除以下 2 位/);
+    assert.match(f.confirms.at(-1), new RegExp(C + '、' + D), '确认框列出将被移除的 ID');
     assert.deepEqual(new Set(f.read('fp_selected_ids')), new Set([A, B]));
     assert.deepEqual(f.read('fp_sent_ids'), [C]);
     assert.deepEqual(f.read('fp_failed_ids'), [[D, denied]]);
     assert.equal(visible(f, '#fp_clean_stale'), false);
 
-    const g = await fixture(t, { selected: [A, B], cards: [A, B] });
+    const g = await fixture(t, withCount(2, { selected: [A, B], cards: [A, B] }));
     assert.equal(visible(g, '#fp_clean_stale'), false, '没有失效 ID 时不显示');
     g.$('#fp_lang_select').val('en').trigger('change');
     g.put('fp_selected_ids', [A, B, C]);
@@ -200,7 +204,8 @@ test('已失效选取：取消确认不改动；好友列表为空时不误判',
 });
 
 /* ── 5. 新好友 ── */
-async function addCard(f, id) {
+async function addCard(f, id, total = null) {
+    if (total !== null) f.w.g_rgCounts = { cFriends: total };
     const el = f.doc.createElement('div');
     el.className = 'friend_block_v2';
     el.dataset.steamid = id;
@@ -211,10 +216,10 @@ async function addCard(f, id) {
 }
 
 test('手动选取模式下新好友带「新」角标并出现「勾选新好友 (N)」，一键勾选排除排除名单', async t => {
-    const f = await fixture(t, { selected: [A], cards: [A, B], known: [A, B], excluded: [D] });
+    const f = await fixture(t, withCount(2, { selected: [A], cards: [A, B], known: [A, B], excluded: [D] }));
     assert.equal(visible(f, '#fp_select_new'), false);
-    const c = await addCard(f, C);
-    const d = await addCard(f, D);
+    const c = await addCard(f, C, 3);
+    const d = await addCard(f, D, 4);
     assert.equal(c.classList.contains('selected'), false, '手动模式下新好友不自动勾选');
     assert.ok(c.querySelector('.fp-new-badge'), '新好友应有角标');
     assert.equal(c.querySelector('.fp-new-badge').textContent, '新');
@@ -241,9 +246,9 @@ test('首次建立已知名单基线时不把全部好友当作新好友；英�
     assert.equal(f.doc.querySelectorAll('.fp-new-badge').length, 0);
     assert.equal(visible(f, '#fp_select_new'), false);
 
-    const g = await fixture(t, { selected: [A], cards: [A], known: [A] });
+    const g = await fixture(t, withCount(1, { selected: [A], cards: [A], known: [A] }));
     g.$('#fp_lang_select').val('en').trigger('change');
-    const c = await addCard(g, C);
+    const c = await addCard(g, C, 2);
     assert.equal(c.querySelector('.fp-new-badge')?.textContent, 'New');
     assert.match(g.txt('#fp_select_new'), /Select 1 new/);
 });
@@ -312,31 +317,58 @@ test('同文案读板：非 Spintax 模板仍只比对渲染文案', async t => 
 });
 
 /* ── 8. 新一轮 + 时间窗 ── */
-test('开启新一轮且读板为时间窗：提示并在确认后切换为同文案跳过', async t => {
+test('开启新一轮且读板为时间窗：弹出三选一对话框，选择切换为同文案跳过', async t => {
     const f = await fixture(t, { selected: [A, B], cards: [A, B], sent: [A] });
     setBoard(f, '7d');
+    const before = f.confirms.length;
     f.click('#fp_reset_round');
-    const msg = f.confirms.at(-1);
-    assert.match(msg, /7天内已留跳过/);
-    assert.match(msg, /仍会被读板跳过/);
-    assert.match(msg, /同文案跳过/);
+    assert.equal(f.confirms.length, before, '时间窗模式下不再使用二选一 confirm');
+    const modal = f.find('#fp_reset_modal');
+    assert.ok(modal, '应弹出三选一对话框');
+    assert.match(modal.textContent, /7天内已留跳过/);
+    assert.match(modal.textContent, /仍会被读板跳过/);
+    assert.equal(modal.querySelectorAll('button').length, 3);
+    assert.equal(f.doc.activeElement.id, 'fp_reset_keep', '默认焦点在保留原设置');
+    f.click('#fp_reset_switch');
+    await f.advance(50);
+    assert.equal(f.find('#fp_reset_modal'), null);
     assert.equal(f.find('#fp_board_check').value, 'same');
     assert.equal(JSON.parse(f.w.localStorage.getItem('fp_ui_prefs')).boardCheck, 'same');
     assert.deepEqual(f.read('fp_sent_ids'), []);
     assert.match(f.txt('#fp_status'), /已将发前读板切换为/);
 });
 
-test('开启新一轮时间窗提示：取消则不重置也不切换；同文案 / 关闭模式不提示', async t => {
+test('开启新一轮时间窗：保留原判重设置也能开启；取消 / Esc 则不重置也不切换；同文案 / 关闭模式不提示', async t => {
     const f = await fixture(t, { selected: [A], cards: [A], sent: [A] });
     setBoard(f, '1d');
-    f.approve(false);
     f.click('#fp_reset_round');
-    assert.deepEqual(f.read('fp_sent_ids'), [A]);
+    f.click('#fp_reset_keep');
+    await f.advance(50);
+    assert.deepEqual(f.read('fp_sent_ids'), []);
     assert.equal(f.find('#fp_board_check').value, '1d');
+
+    const h = await fixture(t, { selected: [A], cards: [A], sent: [A] });
+    setBoard(h, '1d');
+    h.click('#fp_reset_round');
+    h.click('#fp_reset_cancel');
+    await h.advance(50);
+    assert.deepEqual(h.read('fp_sent_ids'), [A]);
+    assert.equal(h.find('#fp_board_check').value, '1d');
+
+    const k = await fixture(t, { selected: [A], cards: [A], sent: [A] });
+    setBoard(k, '30d');
+    k.click('#fp_reset_round');
+    k.find('#fp_reset_modal').dispatchEvent(new k.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await k.advance(50);
+    assert.equal(k.find('#fp_reset_modal'), null);
+    assert.deepEqual(k.read('fp_sent_ids'), [A]);
+    assert.equal(k.find('#fp_board_check').value, '30d');
+    assert.equal(k.doc.activeElement.id, 'fp_reset_round', '关闭后焦点回到触发按钮');
 
     const g = await fixture(t, { selected: [A], cards: [A], sent: [A] });
     setBoard(g, 'same');
     g.click('#fp_reset_round');
+    assert.equal(g.find('#fp_reset_modal'), null);
     assert.doesNotMatch(g.confirms.at(-1), /仍会被读板跳过/);
     assert.deepEqual(g.read('fp_sent_ids'), []);
     assert.equal(g.find('#fp_board_check').value, 'same');
