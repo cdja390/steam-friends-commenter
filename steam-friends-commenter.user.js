@@ -1359,30 +1359,33 @@
         localStorage.setItem(scoped('fp_known_baseline'), established ? '1' : '0');
     }
 
-    /* 列表完整时：首次基线把当前全部好友记为已知（不标新）；待定好友此时仍不在已知名单中的才是新好友。 */
-    function syncKnownFriends(extraIds = []) {
-        if (!dataAccount || !accountMatches()) return;
-        const complete = isFriendListComplete();
-        if (!knownBaselineEstablished()) {
-            if (localStorage.getItem(scoped('fp_known_baseline')) !== '0') setKnownBaseline(false);
-            if (!complete) return;
-            const known = KnownStore.load();
-            currentFriendIdSet().forEach(id => known.add(id));
-            for (const id of extraIds) known.add(id);
-            KnownStore.replace(known);
-            setKnownBaseline(true);
-            return;
-        }
-        if (!complete) return;
-        const pending = KnownPendingStore.load();
-        if (!pending.size) return;
+    // 只有完整名单才能写入基线。刷新时待定 ID 仍是未知好友，补齐后与本批卡片一起结算。
+    function syncKnownFriends(ids) {
         const known = KnownStore.load();
+        const baseline = knownBaselineEstablished();
+        const complete = isFriendListComplete();
+        const pending = KnownPendingStore.load();
+        const freshNew = new Set();
+        if (!complete) {
+            if (!baseline) setKnownBaseline(false);
+            else {
+                const before = pending.size;
+                for (const id of ids) if (!known.has(id)) pending.add(id);
+                if (pending.size !== before) KnownPendingStore.replace(pending);
+            }
+            return { freshNew, pending };
+        }
         const present = currentFriendIdSet();
-        const freshNew = [...pending].filter(id => present.has(id) && !known.has(id));
-        for (const id of pending) known.add(id);
-        KnownStore.replace(known);
-        KnownPendingStore.clear();
-        if (freshNew.length) NewFriendStore.addMany(freshNew);
+        const before = known.size;
+        for (const id of present) {
+            if (baseline && !known.has(id)) freshNew.add(id);
+            known.add(id);
+        }
+        if (freshNew.size) NewFriendStore.addMany(freshNew);
+        if (known.size !== before) KnownStore.replace(known);
+        if (!baseline) setKnownBaseline(true);
+        if (pending.size) KnownPendingStore.clear();
+        return { freshNew, pending: new Set() };
     }
 
     const FailedStore = {
@@ -2060,6 +2063,7 @@
 
             const exclude = ExcludeStore.load();
             const ids = Store.load();
+            const pending = manual ? null : KnownPendingStore.load();
             for (const id of exclude) ids.delete(id);
             let selectedN = 0;
             let excludedN = 0;
@@ -2075,12 +2079,12 @@
                     applyUnselectedClass(el);
                     return;
                 }
+                if (pending?.has(id) && !ids.has(id)) return;
                 ids.add(id);
                 if (applySelectedClass(el)) newlyTicked++;
                 selectedN++;
             });
             Store.replace(ids);
-            KnownStore.addMany(blocks.map(getSteamId));
             PublicNames.putMany(namePairs);
             notifySteamSelectionChanged();
 
@@ -2309,9 +2313,11 @@
 
     /* 开启新一轮 + 时间窗读板：三选一对话框（保留原判重 / 切换为同文案 / 取消）。
        复用资料弹窗的样式与键盘处理：Esc 取消，Tab 在按钮间循环，关闭后焦点回到触发按钮。 */
+    let cancelRoundDialog = null;
+
     function chooseResetRoundBoardOption(lines, trigger) {
         return new Promise(resolve => {
-            document.getElementById('fp_reset_modal')?.remove();
+            cancelRoundDialog?.();
             const boardMode = getBoardCheckMode();
             const $modal = $(`
             <div id="fp_reset_modal">
@@ -2326,15 +2332,16 @@
                     </div>
                 </section>
             </div>`).appendTo(document.body);
-            const modal = $modal[0];
             let done = false;
             const finish = (choice) => {
                 if (done) return;
                 done = true;
-                modal.remove();
+                cancelRoundDialog = null;
+                $modal.remove();
                 if (trigger?.isConnected) trigger.focus();
                 resolve(choice);
             };
+            cancelRoundDialog = () => finish('cancel');
             $modal.on('click', function (e) {
                 if (e.target === this) finish('cancel');
             }).on('keydown', function (e) {
@@ -2360,8 +2367,10 @@
     }
 
     async function resetRoundProgress() {
-        const sent = SentStore.load();
-        const failed = FailedStore.load();
+        const owner = dataAccount;
+        const host = document.getElementById('manage_friends');
+        const sent = SentStore.load(true);
+        const failed = FailedStore.load(true);
         const notAllowed = [];
         const uncertain = [];
         const clearableFailed = [];
@@ -2402,9 +2411,19 @@
         if (windowMode) {
             const choice = await chooseResetRoundBoardOption(lines, trigger);
             if (choice === 'cancel') return;
-            if (!accountMatches() || !isFriendsPage() || _posting) return;
             switchBoard = choice === 'switch';
         } else if (!confirm(lines.join('\n'))) {
+            return;
+        }
+        // 只允许原页面、原账号确认。重读两份进度，过期的确认不得覆盖期间新增的记录。
+        if (owner !== dataAccount || !accountMatches() || !isFriendsPage() || _posting ||
+            !trigger?.isConnected || host !== document.getElementById('manage_friends')) return;
+        const currentSent = SentStore.load(true);
+        const currentFailed = FailedStore.load(true);
+        if (currentSent.size !== sent.size || [...sent].some(id => !currentSent.has(id)) ||
+            currentFailed.size !== failed.size || [...failed].some(([id, reason]) => currentFailed.get(id) !== reason)) {
+            updateCounter();
+            alert(t('alertContextChangedBeforeStart'));
             return;
         }
         if (switchBoard) {
@@ -3032,8 +3051,13 @@
 
         function attachCards(cards) {
             if (_posting || _restoring || !accountMatches() || !isFriendsPage()) return;
-            const fresh = [...cards].filter(el => el.isConnected && getSteamId(el) && observed.get(el) !== getSteamId(el));
-            if (!fresh.length) {
+            const fresh = new Set([...cards].filter(el => el.isConnected && getSteamId(el) && observed.get(el) !== getSteamId(el)));
+            const { freshNew, pending } = syncKnownFriends([...fresh].map(getSteamId));
+            // 最后一批加载完成时，前面已经观察过的待定卡片也要更新复选框。
+            if (freshNew.size) {
+                friendBlocks().forEach(el => { if (freshNew.has(getSteamId(el))) fresh.add(el); });
+            }
+            if (!fresh.size) {
                 refreshCardBadges(cards);
                 refreshEdgeButtons();
                 return;
@@ -3041,32 +3065,17 @@
             const selected = Store.load();
             const excluded = ExcludeStore.load();
             const selectedBefore = selected.size;
-            // 先按好友总数核对列表是否完整，并在完整时结束首次基线 / 结算待定好友，再判断新好友。
-            syncKnownFriends(fresh.map(getSteamId).filter(Boolean));
-            const known = KnownStore.load();
-            const baseline = knownBaselineEstablished();
-            const complete = isFriendListComplete();
+            const selectNew = selectedBefore > 0 || isAutoSelectOnOpenEnabled();
             let visualChange = false;
             const namePairs = [];
-            const freshNew = new Set();
-            const undecided = [];
             for (const el of fresh) {
                 const id = getSteamId(el);
-                // 基线未建立时已知名单可能仍为空，此时出现的好友都属于首次加载，不能按「新好友」自动勾选。
-                const isNew = baseline && !known.has(id) && !KnownPendingStore.load().has(id);
-                if (isNew && baseline) {
-                    // 列表未加载完整时无法区分「尚未加载的老好友」与真正的新好友：先记为待定。
-                    if (complete) freshNew.add(id);
-                    else undecided.push(id);
-                }
-                // 基线未建立（首次使用且列表尚未完整）或待定时不写入已知名单，等列表完整后再结算。
-                if (!undecided.includes(id) && (!isNew || baseline || complete)) known.add(id);
                 observed.set(el, id);
                 const name = extractCardName(el, false);
                 if (name) namePairs.push([id, name]);
                 _selectionObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
                 el._fp_wasSelected = el.classList.contains('selected');
-                if (!_manualSel && (followAll || (isNew && (selectedBefore > 0 || isAutoSelectOnOpenEnabled()))) && !excluded.has(id)) {
+                if (!_manualSel && !pending.has(id) && !excluded.has(id) && (followAll || (freshNew.has(id) && selectNew))) {
                     selected.add(id);
                 }
                 if (selected.has(id)) {
@@ -3076,9 +3085,6 @@
                     visualChange = true;
                 }
             }
-            KnownStore.replace(known);
-            if (undecided.length) KnownPendingStore.addMany(undecided);
-            if (freshNew.size) NewFriendStore.addMany(freshNew);
             if (selected.size !== selectedBefore) Store.replace(selected);
             PublicNames.putMany(namePairs);
             refreshCardBadges(cards);
@@ -4526,7 +4532,7 @@
         $('#fp_clean_stale').on('click', whenIdle(cleanStaleSelection, true));
         $('#fp_status').on('click', '.fp-undo-stale', whenIdle(function (e) {
             e.preventDefault();
-            undoStaleCleanup();
+            undoStaleCleanup(this);
         }, true));
         $('#fp_select_new').on('click', whenIdle(selectNewFriends, true));
         $('#fp_clear_log').on('click', () => {
@@ -4762,6 +4768,16 @@
     // 最近一次清理掉的选取，供日志中的「撤销」恢复。
     let _staleUndo = null;
 
+    function clearStaleUndo() {
+        _staleUndo?.link?.remove();
+        _staleUndo = null;
+    }
+
+    function clearPageActions() {
+        cancelRoundDialog?.();
+        clearStaleUndo();
+    }
+
     function staleListText(ids) {
         const shown = ids.slice(0, STALE_PREVIEW_LIMIT).map(friendDisplayText).join(t('previewJoiner'));
         return shown + (ids.length > STALE_PREVIEW_LIMIT ? t('previewEtc', { total: ids.length }) : '');
@@ -4781,7 +4797,6 @@
 
     function refreshEdgeButtons() {
         try {
-            syncKnownFriends();
             const $stale = $('#fp_clean_stale');
             if ($stale.length) {
                 const missing = staleSelectedIds();
@@ -4852,16 +4867,16 @@
         const selected = Store.load();
         for (const id of remove) selected.delete(id);
         Store.replace(selected);
-        _staleUndo = remove;
+        clearStaleUndo();
         updateCounter();
         appendLog(escapeHtml(t('logCleanedStale', { n: remove.length })) +
             ` <a href="#" class="fp-undo-stale" style="color:#66c0f4;margin-left:6px;">${escapeHtml(t('undoStaleLink'))}</a>`);
+        _staleUndo = { account: dataAccount, ids: remove, link: document.querySelector('#fp_status .fp-undo-stale') };
     }
 
-    function undoStaleCleanup() {
-        const ids = _staleUndo;
-        if (!ids || !ids.length) return;
-        _staleUndo = null;
+    function undoStaleCleanup(link) {
+        if (!_staleUndo || link !== _staleUndo.link || !link.isConnected || _staleUndo.account !== dataAccount) return;
+        const { ids } = _staleUndo;
         cancelRestore();
         markManual();
         const selected = Store.load();
@@ -4869,7 +4884,7 @@
         Store.replace(selected);
         syncVisualFromStore();
         updateCounter();
-        $('#fp_status').find('.fp-undo-stale').remove();
+        clearStaleUndo();
         appendLog(t('logUndoStale', { n: ids.length }));
     }
 
@@ -5167,58 +5182,35 @@
         return v === false || v === 0 || v === '0' || v === 'false';
     }
 
-    function isPrivateProfileRenderFailure(res, xhr) {
-        const bodies = [];
-        if (res && typeof res === 'object') bodies.push(res);
-        if (xhr) {
-            const status = Number(xhr.status) || 0;
-            // 限频 / 未授权 / 服务端错误 / 网络失败一律保持原有分类，不触发兜底。
-            if (status !== 200) return false;
-            if (xhr.responseJSON && typeof xhr.responseJSON === 'object') bodies.push(xhr.responseJSON);
-            const raw = typeof xhr.responseText === 'string' ? xhr.responseText.trim() : '';
-            if (raw.startsWith('{') && raw.length < 2000) {
-                try {
-                    const parsed = JSON.parse(raw);
-                    if (parsed && typeof parsed === 'object') bodies.push(parsed);
-                } catch { /* 非 JSON，忽略 */ }
-            }
-            const finalUrl = String(xhr.responseURL || xhr.getResponseHeader?.('X-Final-URL') || '');
-            if (/\/login(?:[/?#]|$)/i.test(finalUrl)) return false;
-            if (boardLoginMarkup(raw)) return false;
-        }
-        // 任一来源显示成功都不兜底。
-        if (bodies.some(body => isPostSuccess(body))) return false;
-        const failures = bodies.filter(isRenderFailureBody);
-        if (!failures.length) return false;
-        for (const body of failures) {
-            // 结构化字段：Steam 用 429 / 401 / 403 或对应的错误码表示限频与未登录。
-            for (const key of ['status', 'code', 'statusCode', 'errorCode', 'eresult']) {
-                const code = Number(body[key]);
-                if (code === 429 || code === 401 || code === 403 || code === 21 || code === 84) return false;
-            }
-            if (body.logged_in === false || body.loggedIn === false || body.bLoggedIn === false) return false;
-            const texts = renderFailureTexts(body);
-            if (!texts.length && postErrorText(body)) texts.push(postErrorText(body));
-            for (const text of texts) {
-                if (looksRateLimitedText(text)) return false;
-                if (looksLoginRequiredText(text) || boardLoginMarkup(text)) return false;
-            }
-        }
-        return true;
-    }
-
-    /* 放弃兜底时的分类：限频 → rate（暂停），登录失效 → auth（暂停）。 */
-    function classifyRenderRefusal(res, xhr) {
-        const bodies = [];
-        if (res && typeof res === 'object') bodies.push(res);
-        if (xhr?.responseJSON && typeof xhr.responseJSON === 'object') bodies.push(xhr.responseJSON);
-        const texts = bodies.flatMap(renderFailureTexts);
+    // 同一套错误信号决定停队列或读取主页，避免登录异常只阻止兜底却放行下一位。
+    function classifyRenderResponse(res, xhr, textStatus) {
         const status = xhr ? Number(xhr.status) || 0 : 200;
-        const codes = bodies.flatMap(body => ['status', 'code', 'statusCode', 'errorCode', 'eresult'].map(key => Number(body[key])));
-        if (status === 429 || codes.includes(429) || codes.includes(84) || texts.some(looksRateLimitedText)) {
-            return { ok: false, state: 'rate', reason: texts[0] || t('rate429Reason', { reason: 'HTTP ' + status }) };
+        const bodies = [res, xhr?.responseJSON].filter(body => body && typeof body === 'object');
+        const raw = typeof xhr?.responseText === 'string' ? xhr.responseText.trim() : '';
+        if (raw.startsWith('{')) {
+            try {
+                bodies.push(JSON.parse(raw));
+            } catch { /* 非 JSON 交给通用的读板错误分类 */ }
         }
-        return null;
+        const texts = bodies.flatMap(renderFailureTexts);
+        const codes = bodies.flatMap(body => ['status', 'code', 'statusCode', 'errorCode', 'eresult'].map(key => Number(body[key])));
+        const finalUrl = String(xhr?.responseURL || xhr?.getResponseHeader?.('X-Final-URL') || '');
+        const signedOut = bodies.some(body => body.logged_in === false || body.loggedIn === false || body.bLoggedIn === false);
+        const loginText = texts.find(text => looksLoginRequiredText(text) || boardLoginMarkup(text));
+        // 登录异常优先，不能被同一响应中的限频提示改为等待冷却后自动继续。
+        if (signedOut || status === 401 || codes.includes(401) || codes.includes(21) || loginText ||
+            /\/login(?:[/?#]|$)/i.test(finalUrl) || (!raw.startsWith('{') && boardLoginMarkup(raw))) {
+            return { ok: false, state: 'auth', reason: loginText || t('boardLoginRequired') };
+        }
+        const rateText = texts.find(looksRateLimitedText);
+        if (status === 429 || codes.includes(429) || codes.includes(84) || rateText) {
+            return { ok: false, state: 'rate', reason: rateText || t('rate429Reason', { reason: 'HTTP 429' }) };
+        }
+        // 403 也可能只针对某位好友，保留原有的权限判断。
+        if (status === 200 && !codes.includes(403) && !bodies.some(isPostSuccess) && bodies.some(isRenderFailureBody)) {
+            return { ok: false, state: 'fallback' };
+        }
+        return classifyBoardFetch(res, xhr, textStatus);
     }
 
     /* 主页 HTML 兜底解析：同样只在离线 <template> 中解析，绝不挂载到 document。 */
@@ -5314,17 +5306,15 @@
         };
         const settle = () => {
             if (settled || _job !== job) return;
-            if (isPrivateProfileRenderFailure(response, failedXhr)) {
-                fetchProfileHtmlFallback();
-                return;
-            }
             let classified;
             try {
-                // 兜底因限频被放弃时按限频暂停，而不是当作普通读板失败跳过后继续。
-                classified = classifyRenderRefusal(response, failedXhr) ||
-                    classifyBoardFetch(response, failedXhr, failureType);
+                classified = classifyRenderResponse(response, failedXhr, failureType);
             } catch {
                 classified = { ok: false, state: 'error', reason: t('unknownError') };
+            }
+            if (classified.state === 'fallback') {
+                fetchProfileHtmlFallback();
+                return;
             }
             deliver(classified);
         };
@@ -5657,6 +5647,7 @@
     function prepareAccount(host) {
         const account = currentAccount();
         if (account && account === dataAccount) return true;
+        clearPageActions();
         if (dataAccount) {
             flushDraft();
             cancelRestore();
@@ -6186,14 +6177,14 @@
                     afterBoardSettle();
                     return;
                 }
-                const duplicate = findDuplicateComment(boardRes.comments, job.account, mode, renderedComment,
-                    mode === 'same' ? enumerateSpintaxVariants(template, id, profile) : null);
-                if (duplicate) {
+                // 补发时草稿、昵称或随机分支可能已经变化。先核验原派发记录，再按当前文案防重。
+                const pending = job.uncertainIds.has(id) && isNetworkUncertainError(FailedStore.load(true).get(id));
+                const confirmed = pending && receiptConfirmsDelivery(id, boardRes.comments, job.account);
+                if (confirmed || findDuplicateComment(boardRes.comments, job.account, mode, renderedComment,
+                    mode === 'same' ? enumerateSpintaxVariants(template, id, profile) : null)) {
                     job.consecutiveRate = 0;
-                    // 「防重跳过」不等于「确认送达」：待核实记录只能由派发凭据（作者 + 派发时间 + 正文）核验后清除。
-                    // 只命中历史 / 其它留言时保留待核实状态，也不补发。
-                    if (job.uncertainIds.has(id) && isNetworkUncertainError(FailedStore.load(true).get(id)) &&
-                        !receiptConfirmsDelivery(id, boardRes.comments, job.account)) {
+                    // 只命中历史留言时保留待核实状态，也不补发。
+                    if (pending && !confirmed) {
                         job.uncertain++;
                         appendLog(t('logBoardDupKeepUncertain', { prefix, mode: boardCheckModeLabel(mode) }));
                         try { updateCounter(); } catch { /* 计数刷新失败不影响收尾 */ }
@@ -6210,9 +6201,10 @@
                         setJobStop(job, 'stopReceiptSave');
                     }
                     if (saved) {
-                        markFailedRowResolved(id, t('resolvedBoardDup'));
+                        markFailedRowResolved(id, t(confirmed ? 'resolvedConfirmed' : 'resolvedBoardDup'));
                         job.skipped++;
-                        appendLog(t('logBoardDupSkip', { prefix, mode: boardCheckModeLabel(mode) }));
+                        appendLog(confirmed ? t('logVerifyConfirmed', { prefix }) :
+                            t('logBoardDupSkip', { prefix, mode: boardCheckModeLabel(mode) }));
                     }
                     try { updateCounter(); } catch { /* 计数刷新失败不影响收尾 */ }
                     afterBoardSettle();
@@ -7124,6 +7116,7 @@
         const host = document.getElementById('manage_friends');
         const changed = _observedURL !== location.href || _observedHost !== host || _observedRoute !== route;
         if (changed || source === '导航点击' || source === t('navReasonClick')) {
+            clearPageActions();
             flushDraft();
             cancelRestore();
             clearTimeout(_readyTimer);
@@ -7153,6 +7146,7 @@
             };
         }
         window.addEventListener('pagehide', () => {
+            clearPageActions();
             flushDraft();
             if (!_job) return;
             _job.paused = false;
@@ -7187,6 +7181,8 @@
             if (host && route && structural) syncManageActionObserver(host);
             if (_posting || _restoring || !host) return;
             if (_activeContainer === host && selectionRoot() !== _observedList) onNavigate(t('navReasonList'));
+            else if (mutations.some(m => m.target.id === 'menu_friends_ct' ||
+                [...m.addedNodes].some(el => el.id === 'menu_friends_ct'))) scanSelection?.();
         }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
 

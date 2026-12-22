@@ -5,7 +5,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture, receipt, A, B, C, D, E, unknown, rate } = require('./fixture.cjs');
+const { fixture, receipt, A, B, C, D, E, unknown, rate, listPath } = require('./fixture.cjs');
 
 const ago = sec => Math.floor(Date.now() / 1000) - sec;
 
@@ -154,6 +154,22 @@ test('P1 待核实：非待核实的失败记录重试命中读板判重，仍�
     assert.deepEqual(f.read('fp_sent_ids'), [A]);
 });
 
+for (const all of [false, true]) {
+    test(`P1 待核实：同文案模式改稿后${all ? '全部' : '单条'}重试，原凭据匹配则确认送达且不重发`, async t => {
+        const { f, b } = await uncertainRetryFixture(t, 'same');
+        f.$('#fp_textarea').val('新年快乐').trigger('input');
+        f.click('#fp_view_failed');
+        if (all) f.find('.fp-include-uncertain').checked = true;
+        f.click(all ? '.fp-retry-all-failed' : '.fp-retry-one');
+        assert.equal(b.renders[0].id, A);
+        b.renders[0].ok(comment(f.w.g_steamID, '圣诞快乐', ago(590)), 1);
+        await f.advance(20000);
+        assert.equal(f.requests.length, 0);
+        assert.deepEqual(f.read('fp_sent_ids'), [A]);
+        assert.equal(f.failMap().size, 0);
+    });
+}
+
 /* ── P1-2 失效选取清理 ── */
 test('P1 失效清理：好友列表只加载一部分时禁用按钮且不显示误导计数，列表补齐后才可清理', async t => {
     const f = await fixture(t, withCount(3, { selected: [A, B, C], cards: [A] }));
@@ -207,6 +223,30 @@ test('P1 失效清理：取消确认不改动选取，也不出现撤销', async
     assert.equal(f.find('.fp-undo-stale'), null);
 });
 
+test('P1 失效清理：同页连续清理两次，保留的旧链接无效，仅能撤销最后一次', async t => {
+    const f = await fixture(t, withCount(1, { selected: [A, C], cards: [A] }));
+    f.click('#fp_clean_stale');
+    const old = f.find('.fp-undo-stale');
+    assert.ok(old);
+    assert.deepEqual(f.read('fp_selected_ids'), [A]);
+
+    f.put('fp_selected_ids', [A, D]);
+    f.w.dispatchEvent(new f.w.StorageEvent('storage', { key: 'fp_selected_ids' }));
+    await f.advance(50);
+    f.click('#fp_clean_stale');
+    assert.deepEqual(f.read('fp_selected_ids'), [A]);
+    assert.equal(f.doc.querySelectorAll('.fp-undo-stale').length, 1);
+    const latest = f.find('.fp-undo-stale');
+    assert.notEqual(latest, old);
+    f.click(old);
+    await f.advance(50);
+    assert.deepEqual(f.read('fp_selected_ids'), [A]);
+    f.click(latest);
+    await f.advance(50);
+    assert.deepEqual(new Set(f.read('fp_selected_ids')), new Set([A, D]));
+    assert.equal(f.find('.fp-undo-stale'), null);
+});
+
 /* ── P2 多语言兜底 ── */
 for (const error of ['Too Many Requests', 'Please sign in to continue', 'ログインしてください。', 'しばらく時間をおいてから再度お試しください。',
     'Your session has expired', '로그인이 필요합니다', '请求过多，请稍后再试']) {
@@ -223,19 +263,20 @@ for (const error of ['Too Many Requests', 'Please sign in to continue', 'ログ�
     });
 }
 
-test('P2 兜底排除：错误写在 message 字段或结构化状态码 429 / 401 时同样不兜底', async t => {
-    for (const body of [{ success: false, message: 'Too Many Requests' }, { success: false, error: 'x', status: 429 },
-        { success: false, error: 'x', eresult: 21 }, { success: false, logged_in: false }]) {
-        const f = await fixture(t, { selected: [A], cards: [A] });
+for (const fields of [{ message: 'Too Many Requests' }, { status: 429, error: 'x' }, { eresult: 21, error: 'x' },
+    { logged_in: false }, { status: 401 }, { message: 'Please sign in to continue' }]) {
+    test(`P2 兜底排除：success:false ${JSON.stringify(fields)} 停止整批，不请求主页`, async t => {
+        const f = await fixture(t, { selected: [A, B], cards: [A, B] });
         const { renders, pages } = board(f);
         setBoard(f, 'same');
         f.click('#fp_submit');
-        renders[0].body(body);
+        renders[0].body({ success: false, ...fields });
         await f.advance(20000);
-        assert.equal(pages.length, 0, JSON.stringify(body));
-        assert.equal(f.requests.length, 0, JSON.stringify(body));
-    }
-});
+        assert.deepEqual(renders.map(r => r.id), [A]);
+        assert.equal(pages.length, 0);
+        assert.equal(f.requests.length, 0);
+    });
+}
 
 test('P2 兜底排除：限频类 success:false 按限频暂停并提示', async t => {
     const f = await fixture(t, { selected: [A, B], cards: [A, B] });
@@ -302,7 +343,111 @@ test('P2 新好友：基线已建立但列表只加载一部分时出现的好�
     assert.deepEqual(f.read('fp_new_friend_ids'), [D]);
 });
 
-/* ── P3 开启新一轮三选一（对话框行为的主体断言在 edge-cases 中，这里补英文与键盘循环） ── */
+for (const [mode, manual, excluded] of [['自动', false, []], ['手动', true, []], ['排除', false, [D]]]) {
+    test(`P2 新好友：${mode}模式下 D 部分加载时待定，刷新补齐后才按规则勾选`, async t => {
+        const f = await fixture(t, withCount(4, { selected: [A], cards: [A, B], known: [A, B, C], manual, excluded }));
+        const d = await addCard(f, D);
+        assert.deepEqual(f.read('fp_known_pending_ids'), [D]);
+        assert.equal(f.read('fp_known_ids').includes(D), false);
+        assert.deepEqual(f.read('fp_new_friend_ids'), []);
+        assert.equal(d.querySelector('.fp-new-badge'), null);
+        assert.equal(d.classList.contains('selected'), false);
+        assert.equal(f.read('fp_selected_ids').includes(D), false);
+
+        const again = await fixture(t, withCount(4, { sharedStorage: f.w.localStorage, cards: [A, B, D], manual }));
+        assert.equal(again.card(D).classList.contains('selected'), false);
+        await addCard(again, C);
+        assert.deepEqual(again.read('fp_known_pending_ids'), []);
+        assert.ok(again.read('fp_known_ids').includes(D));
+        assert.deepEqual(again.read('fp_new_friend_ids'), [D]);
+        const selected = !manual && !excluded.includes(D);
+        assert.equal(again.read('fp_selected_ids').includes(D), selected);
+        assert.equal(again.card(D).classList.contains('selected'), selected);
+        assert.equal(again.card(D).querySelector('input').checked, selected);
+    });
+}
+
+test('新好友总数未知时不勾选，菜单计数晚于卡片出现也能结算', async t => {
+    const f = await fixture(t, { cards: [A], known: [A], selected: [A], manual: false });
+    const d = await addCard(f, D);
+    assert.deepEqual(f.read('fp_selected_ids'), [A]);
+    assert.deepEqual(f.read('fp_known_ids'), [A]);
+    assert.deepEqual(f.read('fp_known_pending_ids'), [D]);
+    const count = f.doc.createElement('span');
+    count.id = 'menu_friends_ct';
+    f.doc.querySelector('.friends_nav').append(count);
+    count.textContent = '(2)';
+    await f.advance(100);
+    assert.deepEqual(f.read('fp_selected_ids'), [A, D]);
+    assert.ok(d.querySelector('.fp-new-badge'));
+    assert.equal(d.querySelector('input').checked, true);
+});
+
+test('同时出现限频和登录失效信号时，开启自动冷却也不能续发', async t => {
+    const f = await fixture(t, { selected: [A, B], cards: [A, B] });
+    const { renders, pages } = board(f);
+    setBoard(f, '7d');
+    f.$('#fp_auto_cooldown').prop('checked', true).trigger('change');
+    f.click('#fp_submit');
+    renders[0].fail(200, { responseText: JSON.stringify({ success: false, loggedIn: false, message: 'Too Many Requests' }) });
+    await f.advance(180000);
+    assert.deepEqual(renders.map(r => r.id), [A]);
+    assert.equal(pages.length, 0);
+    assert.equal(f.requests.length, 0);
+    assert.match(f.txt('#fp_status') + f.txt('#fp_progress_wrap'), /登录/);
+});
+
+/* ── P3 开启新一轮三选一 ── */
+test('确认期间发送记录有变动时，保留最新进度并取消改判重设置', async t => {
+    const f = await fixture(t, { sent: [A], failed: [[B, rate]] });
+    setBoard(f, '7d');
+    f.click('#fp_reset_round');
+    f.put('fp_failed_ids', [[B, unknown]]);
+    f.click('#fp_reset_switch');
+    await f.advance(50);
+    assert.deepEqual(f.read('fp_sent_ids'), [A]);
+    assert.equal(f.failMap().get(B), unknown);
+    assert.equal(f.find('#fp_board_check').value, '7d');
+});
+
+for (const switchAccount of [true, false]) {
+    test(`P3 开启新一轮：${switchAccount ? '切换账号重建好友页' : '离开好友路由'}自动关闭弹窗，旧按钮不能重置记录或判重`, async t => {
+        const f = await fixture(t, { sent: [A], failed: [[B, rate]] });
+        const second = '12345999999999998';
+        f.put('fp_sent_ids:' + second, [B]);
+        f.put('fp_failed_ids:' + second, [[A, rate]]);
+        setBoard(f, '7d');
+        const records = () => ({
+            boardCheck: f.read('fp_ui_prefs').boardCheck,
+            accounts: ['', ':' + second].map(suffix => [f.read('fp_sent_ids' + suffix), f.read('fp_failed_ids' + suffix)])
+        });
+        const before = records();
+        assert.equal(before.boardCheck, '7d');
+        f.click('#fp_reset_round');
+        const buttons = [f.find('#fp_reset_switch'), f.find('#fp_reset_keep')];
+        assert.ok(f.find('#fp_reset_modal'));
+        const panel = f.find('#fp_poster_gui');
+        if (switchAccount) {
+            f.w.g_steamID = second;
+            f.find('#manage_friends').remove();
+            f.mount();
+        }
+        f.w.history.pushState({}, '', switchAccount ? '/id/other-account/friends/' : listPath + 'blocked');
+        await f.advance(1900);
+        assert.equal(f.find('#fp_reset_modal'), null);
+        assert.notEqual(f.find('#fp_poster_gui'), panel);
+        if (switchAccount) assert.equal(f.find('#fp_board_check').value, '7d');
+        else assert.equal(f.find('#fp_poster_gui'), null);
+        assert.deepEqual(records(), before);
+        for (const button of buttons) {
+            f.click(button);
+            await f.advance(50);
+            assert.deepEqual(records(), before);
+            if (switchAccount) assert.equal(f.find('#fp_board_check').value, '7d');
+        }
+    });
+}
+
 test('P3 开启新一轮：英文界面三选一文案，Tab 在按钮间循环', async t => {
     const f = await fixture(t, { selected: [A], cards: [A], sent: [A] });
     f.$('#fp_lang_select').val('en').trigger('change');
