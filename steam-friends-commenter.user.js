@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.4.1
+// @version      3.4.2
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
@@ -3774,7 +3774,7 @@
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.4.1</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.4.2</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
