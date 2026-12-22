@@ -28,7 +28,7 @@ function importText(f, contents) {
 test('元数据、独立开源署名、键名、UTF-8 与单文件入口', () => {
     const legacyKeys = [
         'fp_delay_sec', 'fp_excluded_ids', 'fp_failed_ids', 'fp_known_ids',
-        'fp_manual_sel', 'fp_scheme_current', 'fp_schemes', 'fp_selected_ids', 'fp_sent_ids'
+        'fp_manual_sel', 'fp_new_friend_ids', 'fp_scheme_current', 'fp_schemes', 'fp_selected_ids', 'fp_sent_ids'
     ];
     const keys = text => [...text.matchAll(/const \w+_KEY = '(fp_[^']+)'/g)].map(match => match[1]).sort();
     assert.deepEqual(keys(script), legacyKeys);
@@ -345,7 +345,7 @@ for (const [route, nav, expected] of [
 }
 
 test('管理容器迟于全部就绪轮询才挂载，能恢复面板且等容器就绪才写存储', async t => {
-    const f = await fixture(t, { noHost: true, cards: [A], selected: [A], known: [] });
+    const f = await fixture(t, { noHost: true, cards: [A], selected: [A], known: [], beforeBoot: w => { w.g_rgCounts = { cFriends: 1 }; } });
     await f.advance(16000);
     assert.equal(f.find('#fp_poster_gui'), null);
     assert.deepEqual(f.read('fp_known_ids'), []);
@@ -951,10 +951,14 @@ test('替换内层列表后新好友及晚赋值卡片均被观察，空方案�
     list.append(card(f, A)); f.find('.friends_content').replaceWith(list);
     await f.advance(700);
     const placeholder = card(f); list.append(placeholder);
-    await f.advance(1); placeholder.dataset.steamid = B;
+    await f.advance(1);
+    f.w.g_rgCounts = { cFriends: 2 };
+    placeholder.dataset.steamid = B;
     await f.advance(500);
     assert.deepEqual(f.read('fp_selected_ids'), [A, B]);
-    f.chooseScheme('empty'); list.append(card(f, C));
+    f.chooseScheme('empty');
+    f.w.g_rgCounts.cFriends = 3;
+    list.append(card(f, C));
     await f.advance(500);
     assert.deepEqual(f.read('fp_selected_ids'), []);
     assert.equal(f.card(C).classList.contains('selected'), false);
@@ -963,6 +967,7 @@ test('替换内层列表后新好友及晚赋值卡片均被观察，空方案�
 test('发送期间插入的新卡片只在任务结束补扫，不扩大发送快照', async t => {
     const f = await fixture(t, { cards: [A], selected: [A], manual: false });
     f.click('#fp_submit');
+    f.w.g_rgCounts = { cFriends: 2 };
     f.find('.friends_content').append(card(f, B));
     await f.advance(100); f.requests[0].ok();
     await f.advance(5000);
@@ -975,8 +980,11 @@ test('派发期间整块替换好友列表，结束后补扫新好友且继续�
     f.click('#fp_submit');
     const list = f.doc.createElement('div');
     list.className = 'friends_content';
+    f.w.g_rgCounts = { cFriends: 2 };
     list.append(card(f, A), card(f, B)); f.find('.friends_content').replaceWith(list);
     await f.advance(100); f.requests[0].ok(); await f.advance(1000);
+    assert.deepEqual(f.read('fp_selected_ids'), [A, B]);
+    f.w.g_rgCounts.cFriends = 3;
     list.append(card(f, C)); await f.advance(1000);
     assert.deepEqual(f.requests.map(r => r.id), [A]);
     assert.deepEqual(new Set(f.read('fp_selected_ids')), new Set([A, B, C]));
@@ -1049,6 +1057,7 @@ test('一次插入200张新好友卡片：两份名单各写一次，Steam 只�
     f.w.UpdateFriendsSelection = () => { notify++; };
     const fragment = f.doc.createDocumentFragment();
     for (let i = 0; i < 200; i++) fragment.append(card(f, String(12345000000001000n + BigInt(i))));
+    f.w.g_rgCounts = { cFriends: 201 };
     f.find('.friends_content').append(fragment);
     await f.advance(600);
     assert.equal(writes.get('fp_selected_ids'), 1);

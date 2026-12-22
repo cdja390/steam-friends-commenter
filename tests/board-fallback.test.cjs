@@ -227,10 +227,12 @@ test('render 正常成功或非私密失败（429 / 401 / 500 / 超时）→ 不
         assert.equal(pages.length, 0, 'HTTP ' + status + ' 不得触发兜底');
         assert.equal(f.requests.length, 0);
     }
+    // 语言无关兜底：HTTP 200 的 success:false 只要不是限频 / 登录失效，一律改读一次主页 HTML。
     const other = await startSend(t);
     other.renders[0].privateJson({ success: false, error: 'Something else' });
-    assert.equal(other.pages.length, 0, '非私密的 success:false 不得触发兜底');
-    assert.match(other.f.txt('#fp_status'), /留言板读取失败/);
+    assert.equal(other.pages.length, 1, 'HTTP 200 的 success:false 触发主页 HTML 兜底');
+    other.pages[0].ok(friendsOnlyProfile(A));
+    assert.equal(other.f.requests.length, 1);
 });
 
 test('兜底期间暂停：主页 HTML 返回后不 POST，继续后重新读板', async t => {
