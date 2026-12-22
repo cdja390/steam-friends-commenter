@@ -1,7 +1,7 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
 [![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-3.4.1-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md#341---2026-12-13)
+[![Version](https://img.shields.io/badge/version-3.4.2-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md#342---2026-12-22)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
 
@@ -65,7 +65,7 @@
 ### 2. 安装入口
 * **Greasy Fork 一键安装（推荐）**：前往 [Greasy Fork (#609472)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B) 点击「安装此脚本」（或直接访问 [安装直链](https://update.greasyfork.org/scripts/609472/Steam%20%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B.user.js)）。
 * **GitHub 开源仓库**：[cdja390/steam-friends-commenter](https://github.com/cdja390/steam-friends-commenter)（更新日志见 [CHANGELOG.md](https://github.com/cdja390/steam-friends-commenter/blob/main/CHANGELOG.md)）
-* **唯一公开脚本入口**为 [`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.4.1）。
+* **唯一公开脚本入口**为 [`steam-friends-commenter.user.js`](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js)（v3.4.2）。
 * **GitHub Raw 直装**：直接点击 [Raw 安装链接](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js) 由 Tampermonkey / Violentmonkey 自动识别安装。
 
 ### 3. 从旧版（2.8.x / 2.9.0）迁移
