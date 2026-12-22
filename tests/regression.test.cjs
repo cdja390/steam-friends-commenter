@@ -28,7 +28,7 @@ function importText(f, contents) {
 test('元数据、独立开源署名、键名、UTF-8 与单文件入口', () => {
     const legacyKeys = [
         'fp_delay_sec', 'fp_excluded_ids', 'fp_failed_ids', 'fp_known_ids',
-        'fp_manual_sel', 'fp_scheme_current', 'fp_schemes', 'fp_selected_ids', 'fp_sent_ids'
+        'fp_manual_sel', 'fp_new_friend_ids', 'fp_scheme_current', 'fp_schemes', 'fp_selected_ids', 'fp_sent_ids'
     ];
     const keys = text => [...text.matchAll(/const \w+_KEY = '(fp_[^']+)'/g)].map(match => match[1]).sort();
     assert.deepEqual(keys(script), legacyKeys);

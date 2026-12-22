@@ -53,6 +53,7 @@
     const FAILED_KEY = 'fp_failed_ids';
     const EXCLUDE_KEY = 'fp_excluded_ids';
     const KNOWN_KEY = 'fp_known_ids';
+    const NEW_FRIENDS_KEY = 'fp_new_friend_ids';
     const MANUAL_KEY = 'fp_manual_sel';
     const SCHEMES_KEY = 'fp_schemes';
     const SCHEME_CURRENT_KEY = 'fp_scheme_current';
@@ -66,7 +67,7 @@
     const profilesKey = 'fp_friend_profiles';
     const tagRulesKey = 'fp_tag_rules';
     const prefsKey = 'fp_ui_prefs';
-    const BATCH_LIMIT_VALUES = [0, 10, 20, 30, 50, 100];
+    const BATCH_LIMIT_VALUES = [0, 1, 10, 20, 30, 50, 100];
     const CARD_FILTERS = ['all', 'pending', 'selected', 'failed', 'hide_excluded'];
     const PREVIEW_LIMIT = 10;
     let _activeFilter = 'all';
@@ -256,6 +257,7 @@
             selectVisibleBtn: '加选当前可见',
             unselectVisibleBtn: '减选当前可见',
             clearSelBtn: '清除全部选取',
+            clearSelBtnTitle: '仅取消全部勾选，保留已发送、失败与不可留言记录；重置本轮进度请用「开启新一轮」',
             drawerAdvancedSummary: '📂 方案管理 · 排除名单 · 失败导入/导出与维护',
             schemeLabel: '选取方案',
             schemeDefaultOpt: '— 选择方案 —',
@@ -369,9 +371,21 @@
             badgeDenied: '🔒 拒评',
             badgeFailed: '❌ 失败',
             badgeSent: '✓ 已发',
-            confirmClearSelWarn: '\n⚠️ 注意：当前还有 {n} 条「回执待核实（可能已发送）」记录，清除后将不再自动跳过！',
-            confirmClearSel: '确定清除当前工作选取？\n（同时清除发送记录和失败记录，已保存的方案不会删除）{warn}',
-            logClearedSel: '已清除当前工作选取、发送记录及失败记录（方案未删除）',
+            confirmClearSelWarn: '\nℹ️ 当前有 {n} 条「回执待核实（可能已发送）」记录，清除选取不会删除它们，仍会自动跳过。',
+            confirmClearSel: '确定清除当前工作选取？\n（仅取消全部勾选；已发送、失败、待核实与不可留言记录都会保留，已保存的方案不会删除。如需重置本轮进度，请使用「开启新一轮」）{warn}',
+            logClearedSel: '已清除当前工作选取（发送、失败与不可留言记录均保留，方案未删除）',
+            staleSelBtn: '清理已失效 {n}',
+            staleSelTitle: '有 {n} 位已保存的选取不在当前好友列表中（可能已被删除好友或尚未加载），点击仅从选取中移除这些 ID',
+            confirmCleanStale: '从当前选取中移除 {n} 位不在当前好友列表中的已失效 ID？\n（仅移除这些选取，其余选取与发送、失败、不可留言记录都不变）',
+            logCleanedStale: '已从选取中移除 {n} 位已失效的 ID（其余选取与发送记录不变）',
+            selectNewBtn: '勾选新好友 ({n})',
+            selectNewTitle: '勾选首次出现的新好友（不含排除名单）；新好友在手动选取模式下不会被自动勾选',
+            logSelectedNew: '已勾选 {n} 位新好友（排除名单中的新好友不会勾选）',
+            badgeNewFriend: '新',
+            confirmResetBoardWindow: '⚠️ 发前读板当前为「{mode}」：开启新一轮后，该时间窗内已留言过的好友在发送前仍会被读板跳过。',
+            confirmResetBoardWindowSwitch: '确定 = 开启新一轮，并把发前读板切换为「{same}」；取消 = 保持当前设置，不开启新一轮。',
+            logResetBoardSwitched: '已将发前读板切换为「{same}」，连续节日发送不会再因时间窗被整批跳过',
+            confirmBoardCheckOffTip: '提示：发前读板防重当前为关闭；若曾清除记录或更换浏览器，建议开启「同文案跳过」以避免重复留言。',
             resolvedConfirmed: '✓ 已确认送达',
             resolvedSkipped: '⏭️ 已跳过',
             logConfirmedSent: '✓ 已核实 {link} 留言送达，标记为已完成',
@@ -465,7 +479,7 @@
             logPostDenied: '{prefix} ⏭️ 默认跳过（不可留言） {reason}{prior}',
             stopRateRetry: '已暂停，冷却后仍触发限频，请稍后再试',
             stopRateFirst: '已暂停，Steam 提示留言过于频繁',
-            stopConsecutiveRejected: '已暂停，连续两条收到未识别的服务器拒绝，请核对 Steam 界面语言或账号状态后继续',
+            stopConsecutiveRejected: '已暂停，连续两条收到未识别的服务器拒绝，请核对 Steam 界面语言或账号状态后继续（也可能是未满 5 美元的受限账号，或暂不支持的 Steam 界面语言）',
             stopQueueStorageRead: '已暂停，无法读取或记录发送进度，请核实本地存储',
             stopAccountChanged: '已暂停，登录账号或会话已变化，请核对后重新确认发送',
             stopInflightWrite: '已暂停，本地存储未能记下这个收件人，本条尚未派发',
@@ -701,6 +715,7 @@
             selectVisibleBtn: 'Add Visible',
             unselectVisibleBtn: 'Remove Visible',
             clearSelBtn: 'Clear Selection',
+            clearSelBtnTitle: 'Only unticks everyone and keeps sent, failed and comment-denied records; use "New Round" to reset round progress',
             drawerAdvancedSummary: '📂 Profiles · Exclusion List · Failed Export / Import & Tools',
             schemeLabel: 'Profiles',
             schemeDefaultOpt: '— Select Profile —',
@@ -814,9 +829,21 @@
             badgeDenied: '🔒 Denied',
             badgeFailed: '❌ Failed',
             badgeSent: '✓ Sent',
-            confirmClearSelWarn: '\n⚠️ Warning: {n} pending-verification ("may already be sent") record(s) will no longer be auto-skipped!',
-            confirmClearSel: 'Clear active selection?\n(Also clears sent and failed logs; saved profiles remain intact.){warn}',
-            logClearedSel: 'Cleared active selection, sent records, and failed records (saved profiles kept)',
+            confirmClearSelWarn: '\nℹ️ {n} pending-verification ("may already be sent") record(s) exist; clearing the selection keeps them, so they stay auto-skipped.',
+            confirmClearSel: 'Clear active selection?\n(Only unticks everyone; sent, failed, pending-verification and comment-denied records are kept, and saved profiles remain. To reset round progress, use "New Round".){warn}',
+            logClearedSel: 'Cleared active selection (sent, failed and comment-denied records kept; saved profiles kept)',
+            staleSelBtn: 'Clean {n} stale',
+            staleSelTitle: '{n} saved selection ID(s) are not in the current friends list (unfriended or not loaded yet); click to remove only those IDs from the selection',
+            confirmCleanStale: 'Remove {n} stale ID(s) that are not in the current friends list from the selection?\n(Only those IDs are removed; other selections and sent, failed and comment-denied records stay unchanged.)',
+            logCleanedStale: 'Removed {n} stale ID(s) from the selection (other selections and sent records unchanged)',
+            selectNewBtn: 'Select {n} new',
+            selectNewTitle: 'Select friends seen for the first time (excluding the exclusion list); new friends are not auto-selected in manual selection mode',
+            logSelectedNew: 'Selected {n} new friend(s) (new friends on the exclusion list are not selected)',
+            badgeNewFriend: 'New',
+            confirmResetBoardWindow: '⚠️ Board check is currently "{mode}": after starting a new round, friends commented within that window will still be skipped by the board check.',
+            confirmResetBoardWindowSwitch: 'OK = start the new round and switch board check to "{same}"; Cancel = keep current settings and do not start a new round.',
+            logResetBoardSwitched: 'Board check switched to "{same}", so back-to-back holiday sends will not be skipped wholesale by the time window',
+            confirmBoardCheckOffTip: 'Tip: pre-send board check is OFF; if records were cleared or you switched browsers, enabling "Skip if exact same in last 6" helps avoid duplicate comments.',
             resolvedConfirmed: '✓ Confirmed sent',
             resolvedSkipped: '⏭️ Skipped',
             logConfirmedSent: '✓ Marked {link} as delivered / completed',
@@ -910,7 +937,7 @@
             logPostDenied: '{prefix} ⏭️ Auto-skipped (comments denied) {reason}{prior}',
             stopRateRetry: 'Paused — still rate-limited after cooldown; please try again later',
             stopRateFirst: 'Paused — Steam rate-limited comment posting',
-            stopConsecutiveRejected: 'Paused after 2 consecutive unrecognized rejections; check Steam language or account state',
+            stopConsecutiveRejected: 'Paused after 2 consecutive unrecognized rejections; check Steam language or account state (possibly a limited Steam account under $5, or an unsupported Steam UI language)',
             stopQueueStorageRead: 'Paused — unable to read/write progress in local storage',
             stopAccountChanged: 'Paused — signed-in account or session changed; please verify and retry',
             stopInflightWrite: 'Paused — could not write in-flight guard to local storage; item not dispatched',
@@ -1271,6 +1298,8 @@
     const SentStore = idStore(SENT_KEY);
     const ExcludeStore = idStore(EXCLUDE_KEY);
     const KnownStore = idStore(KNOWN_KEY);
+    // 首次出现时尚未被见过的好友（用于手动选取模式下提示 / 一键勾选新好友）。
+    const NewFriendStore = idStore(NEW_FRIENDS_KEY);
 
     const FailedStore = {
         load(strict = false) { return new Map(readList(FAILED_KEY, strict)); },
@@ -1911,6 +1940,10 @@
         el._fp_wasSelected = false;
     }
 
+    function friendBlocksOf(id) {
+        return [...friendBlocks()].find(el => getSteamId(el) === id) || null;
+    }
+
     function allFriendIds() {
         const ids = [];
         friendBlocks().forEach((el) => {
@@ -2224,7 +2257,19 @@
         if (notAllowed.length > 0) {
             lines.push(t('confirmResetKeepNa', { n: notAllowed.length }));
         }
+        // 时间窗读板不会因为开启新一轮而放行：连续节日（如冬至 → 圣诞）会被整批跳过。
+        const boardMode = getBoardCheckMode();
+        const windowMode = boardMode === '1d' || boardMode === '7d' || boardMode === '30d';
+        if (windowMode) {
+            lines.push(t('confirmResetBoardWindow', { mode: boardCheckModeLabel(boardMode) }));
+            lines.push(t('confirmResetBoardWindowSwitch', { same: boardCheckModeLabel('same') }));
+        }
         if (!confirm(lines.join('\n'))) return;
+        if (windowMode) {
+            $('#fp_board_check').val('same');
+            savePrefs({ boardCheck: 'same' });
+            appendLog(t('logResetBoardSwitched', { same: boardCheckModeLabel('same') }));
+        }
         SentStore.clear();
         const kept = [...notAllowed, ...uncertain];
         if (kept.length > 0) FailedStore.save(new Map(kept));
@@ -2848,9 +2893,12 @@
             const selectedBefore = selected.size;
             let visualChange = false;
             const namePairs = [];
+            const freshNew = new Set();
             for (const el of fresh) {
                 const id = getSteamId(el);
                 const isNew = !known.has(id);
+                // 已知名单为空视为首次建立基线，不把全部好友都当作新好友。
+                if (isNew && knownBefore > 0) freshNew.add(id);
                 known.add(id);
                 observed.set(el, id);
                 const name = extractCardName(el, false);
@@ -2868,11 +2916,13 @@
                 }
             }
             if (known.size !== knownBefore) KnownStore.replace(known);
+            if (freshNew.size) NewFriendStore.addMany(freshNew);
             if (selected.size !== selectedBefore) Store.replace(selected);
             PublicNames.putMany(namePairs);
             refreshCardBadges(cards);
             if (visualChange) notifySteamSelectionChanged();
             if (visualChange || selected.size !== selectedBefore) updateCounter();
+            else if (freshNew.size) refreshEdgeButtons();
         }
         scanSelection = () => attachCards(friendBlocks());
         _observedList = selectionRoot();
@@ -3042,7 +3092,59 @@
     color: #8bb9e0;
     font-size: 12px;
     user-select: none;
-    outline: none;
+}
+#fp_poster_gui .fp-edge-btn {
+    border-color: #f0ad4e;
+}
+.friend_block_v2 > .fp-new-badge {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    z-index: 3;
+    font-size: 10px;
+    line-height: 1.25;
+    padding: 0 5px;
+    border-radius: 8px;
+    pointer-events: none;
+    font-weight: 600;
+    background: #4c6b22;
+    color: #d2efa9;
+}
+@media (max-width: 640px) {
+    #fp_poster_gui {
+        padding: 10px 8px;
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow-x: hidden;
+    }
+    #fp_poster_gui .fp-row {
+        gap: 6px;
+    }
+    #fp_poster_gui .fp-row > * {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    #fp_poster_gui .fp-select,
+    #fp_poster_gui .fp-input,
+    #fp_poster_gui textarea {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    #fp_poster_gui #fp_counter {
+        flex-basis: 100%;
+        word-break: break-all;
+    }
+    #fp_poster_gui .fp-drawer {
+        padding: 6px 6px;
+    }
+    #fp_poster_gui #fp_status {
+        word-break: break-word;
+        overflow-wrap: anywhere;
+    }
+}
+#fp_poster_gui .fp-drawer > summary:focus-visible {
+    outline: 2px solid #66c0f4;
+    outline-offset: 2px;
 }
 #fp_poster_gui .fp-drawer-body {
     margin-top: 8px;
@@ -3891,8 +3993,14 @@
                 <button id="fp_unselect_visible" type="button" class="btn_darkblue_white_innerfade btn_medium">
                     <span>${escapeHtml(t('unselectVisibleBtn'))}</span>
                 </button>
-                <button id="fp_clear_sel" class="btn_darkblue_white_innerfade btn_medium">
+                <button id="fp_clear_sel" class="btn_darkblue_white_innerfade btn_medium" title="${escapeHtml(t('clearSelBtnTitle'))}">
                     <span>${escapeHtml(t('clearSelBtn'))}</span>
+                </button>
+                <button id="fp_select_new" type="button" class="btn_darkblue_white_innerfade btn_medium fp-edge-btn" style="display:none;" title="${escapeHtml(t('selectNewTitle'))}">
+                    <span>${escapeHtml(t('selectNewBtn', { n: 0 }))}</span>
+                </button>
+                <button id="fp_clean_stale" type="button" class="btn_darkblue_white_innerfade btn_medium fp-edge-btn" style="display:none;" title="${escapeHtml(t('staleSelTitle', { n: 0 }))}">
+                    <span>${escapeHtml(t('staleSelBtn', { n: 0 }))}</span>
                 </button>
             </div>
             <div id="fp_filter_bar" class="fp-row">
@@ -4196,13 +4304,14 @@
             if (!confirm(t('confirmClearSel', { warn: warnUncertain }))) return;
             cancelRestore();
             markManual();
+            // 只取消勾选：已发送 / 失败 / 待核实 / 不可留言记录一律保留，重置本轮交给「开启新一轮」。
             Store.clear();
-            SentStore.clear();
-            FailedStore.clear();
             clearVisualSelection();
             updateCounter();
             appendLog(t('logClearedSel'));
         }, true));
+        $('#fp_clean_stale').on('click', whenIdle(cleanStaleSelection, true));
+        $('#fp_select_new').on('click', whenIdle(selectNewFriends, true));
         $('#fp_clear_log').on('click', () => {
             _lastJobSummary = null;
             $('#fp_status').empty().hide();
@@ -4412,6 +4521,119 @@
         $badges.html(pills.join(''));
     }
 
+
+    /* ══════════════════════════════════════════
+       4b. 已失效选取 ID 与新好友提示
+    ══════════════════════════════════════════ */
+    function currentFriendIdSet() {
+        const ids = new Set();
+        friendBlocks().forEach(el => {
+            const id = getSteamId(el);
+            if (id) ids.add(id);
+        });
+        return ids;
+    }
+
+    // 好友列表为空（尚未加载）时不判定，避免把全部选取误判为已失效。
+    function staleSelectedIds() {
+        const present = currentFriendIdSet();
+        if (!present.size || !dataAccount) return [];
+        return [...Store.load()].filter(id => !present.has(id));
+    }
+
+    // 仍在当前好友列表中、尚未勾选且不在排除名单中的新好友。
+    function selectableNewFriendIds() {
+        if (!dataAccount) return [];
+        const present = currentFriendIdSet();
+        if (!present.size) return [];
+        const fresh = NewFriendStore.load();
+        if (!fresh.size) return [];
+        const selected = Store.load();
+        const excluded = ExcludeStore.load();
+        return [...fresh].filter(id => present.has(id) && !selected.has(id) && !excluded.has(id));
+    }
+
+    function refreshEdgeButtons() {
+        try {
+            const $stale = $('#fp_clean_stale');
+            if ($stale.length) {
+                const n = staleSelectedIds().length;
+                $stale.toggle(n > 0);
+                if (n > 0) {
+                    $stale.find('span').text(t('staleSelBtn', { n }));
+                    $stale.attr('title', t('staleSelTitle', { n }));
+                }
+            }
+            const $new = $('#fp_select_new');
+            if ($new.length) {
+                const n = selectableNewFriendIds().length;
+                $new.toggle(n > 0);
+                if (n > 0) $new.find('span').text(t('selectNewBtn', { n }));
+            }
+            const fresh = NewFriendStore.load();
+            const excluded = fresh.size ? ExcludeStore.load() : null;
+            friendBlocks().forEach(el => {
+                const id = getSteamId(el);
+                let badge = el.querySelector(':scope > .fp-new-badge');
+                if (id && fresh.has(id) && !excluded.has(id)) {
+                    if (!badge) {
+                        badge = document.createElement('span');
+                        badge.className = 'fp-new-badge';
+                        el.appendChild(badge);
+                    }
+                    const label = t('badgeNewFriend');
+                    if (badge.textContent !== label) badge.textContent = label;
+                } else if (badge) {
+                    badge.remove();
+                }
+            });
+        } catch { /* ignore */ }
+    }
+
+    function cleanStaleSelection() {
+        const stale = staleSelectedIds();
+        if (!stale.length) {
+            refreshEdgeButtons();
+            return;
+        }
+        if (!confirm(t('confirmCleanStale', { n: stale.length }))) return;
+        const selected = Store.load();
+        for (const id of stale) selected.delete(id);
+        Store.replace(selected);
+        updateCounter();
+        appendLog(t('logCleanedStale', { n: stale.length }));
+    }
+
+    function selectNewFriends() {
+        const ids = selectableNewFriendIds();
+        if (!ids.length) {
+            refreshEdgeButtons();
+            return;
+        }
+        cancelRestore();
+        markManual();
+        _restoring = true;
+        try {
+            ensureManageMode();
+            const selected = Store.load();
+            let changed = false;
+            for (const id of ids) {
+                selected.add(id);
+                const el = friendBlocksOf(id);
+                if (el && applySelectedClass(el)) changed = true;
+            }
+            Store.replace(selected);
+            const fresh = NewFriendStore.load();
+            for (const id of ids) fresh.delete(id);
+            NewFriendStore.replace(fresh);
+            if (changed) notifySteamSelectionChanged();
+        } finally {
+            _restoring = false;
+        }
+        updateCounter();
+        appendLog(t('logSelectedNew', { n: ids.length }));
+    }
+
     function updateCounter() {
         const selected = Store.load();
         const n = selected.size;
@@ -4444,6 +4666,7 @@
         updateDelayHint();
         refreshCardBadges(null, { selected, sent, failed, excluded });
         if (!_posting) refreshPreviewIfOpen();
+        refreshEdgeButtons();
     }
 
     /* ══════════════════════════════════════════
@@ -4552,6 +4775,10 @@
             if (textEl) {
                 const clone = textEl.cloneNode(true);
                 clone.querySelectorAll('script, style').forEach(node => node.remove());
+                // Steam 表情渲染为 <img class="emoticon" alt=":steamhappy:">，还原成 alt 文本才能与发送内容比对。
+                clone.querySelectorAll('img.emoticon').forEach(node => {
+                    node.replaceWith(String(node.getAttribute('alt') || ''));
+                });
                 clone.querySelectorAll('br').forEach(node => node.replaceWith(' '));
                 text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
             }
@@ -4627,27 +4854,46 @@
         };
     }
 
-    /* render 接口对「仅好友可见」主页会返回 This profile is private.，即使好友登录后能正常查看和留言。 */
+    /* render 接口对「仅好友可见」主页会返回 success:false，但报错文案随 Steam 界面语言变化
+       （This profile is private. / 此个人资料是私密的。 / 此個人檔案未公開。 / 日韩俄等各不相同）。
+       因此不依赖文案：HTTP 200 且明确 success:false，又不是限频或登录失效时，统一改读一次主页 HTML；
+       主页 HTML 的判定（留言区 / .profile_private_info / 登录表单）本身与语言无关。 */
+    function isRenderFailureBody(body) {
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+        const v = body.success;
+        return v === false || v === 0 || v === '0' || v === 'false';
+    }
+
     function isPrivateProfileRenderFailure(res, xhr) {
-        const texts = [];
-        if (res && typeof res === 'object' && !isPostSuccess(res)) texts.push(postErrorText(res));
+        const bodies = [];
+        if (res && typeof res === 'object') bodies.push(res);
         if (xhr) {
             const status = Number(xhr.status) || 0;
             // 限频 / 未授权 / 服务端错误 / 网络失败一律保持原有分类，不触发兜底。
             if (status !== 200) return false;
-            if (xhr.responseJSON && typeof xhr.responseJSON === 'object' && !isPostSuccess(xhr.responseJSON)) {
-                texts.push(postErrorText(xhr.responseJSON));
-            }
+            if (xhr.responseJSON && typeof xhr.responseJSON === 'object') bodies.push(xhr.responseJSON);
             const raw = typeof xhr.responseText === 'string' ? xhr.responseText.trim() : '';
             if (raw.startsWith('{') && raw.length < 2000) {
                 try {
                     const parsed = JSON.parse(raw);
-                    if (parsed && typeof parsed === 'object' && !isPostSuccess(parsed)) texts.push(postErrorText(parsed));
+                    if (parsed && typeof parsed === 'object') bodies.push(parsed);
                 } catch { /* 非 JSON，忽略 */ }
             }
+            const finalUrl = String(xhr.responseURL || xhr.getResponseHeader?.('X-Final-URL') || '');
+            if (/\/login(?:[/?#]|$)/i.test(finalUrl)) return false;
+            if (boardLoginMarkup(raw)) return false;
         }
-        return texts.some(text => /this profile is private/i.test(text) ||
-            /(?:个人资料|個人資料|个人主页|個人主頁)(?:是|为|為)?私[密人]/.test(text));
+        // 任一来源显示成功都不兜底。
+        if (bodies.some(body => isPostSuccess(body))) return false;
+        const failures = bodies.filter(isRenderFailureBody);
+        if (!failures.length) return false;
+        const loginError = /请先登录|請先登入|您必須(?:先)?登入|必須先登入|尚未登录|尚未登入|登录(?:状态)?已过期|登入(?:狀態)?已過期|please log in|\blog in to view\b|\bnot logged in\b|\bmust (?:be (?:logged|signed) in|(?:log|sign) in)\b/i;
+        for (const body of failures) {
+            const text = postErrorText(body);
+            if (isRateLimitedError(text)) return false;
+            if (loginError.test(text) || boardLoginMarkup(text)) return false;
+        }
+        return true;
     }
 
     /* 主页 HTML 兜底解析：同样只在离线 <template> 中解析，绝不挂载到 document。 */
@@ -4767,13 +5013,46 @@
         }
     }
 
-    /* 发前读板判重：同一作者 + 相同文案，或落在指定时间窗内。 */
-    function findDuplicateComment(comments, ownAccount, mode, renderedText) {
+    const SPINTAX_VARIANT_LIMIT = 512;
+
+    /* 枚举模板所有 Spintax 分支的渲染结果（占位符按该好友替换）。组合数超过上限时返回 null，退回只比对本次渲染。 */
+    function enumerateSpintaxVariants(template, steamID, profile) {
+        if (!template || !hasSpintax(template)) return null;
+        const { text, tokens } = guardPlaceholders(template);
+        let variants = [text];
+        for (;;) {
+            const next = [];
+            let expandedAny = false;
+            for (const variant of variants) {
+                const m = new RegExp(SPINTAX_GROUP.source).exec(variant);
+                if (!m) {
+                    next.push(variant);
+                    continue;
+                }
+                expandedAny = true;
+                for (const part of m[1].split('|')) {
+                    next.push(variant.slice(0, m.index) + part + variant.slice(m.index + m[0].length));
+                    if (next.length > SPINTAX_VARIANT_LIMIT) return null;
+                }
+            }
+            variants = next;
+            if (!expandedAny) break;
+        }
+        return variants.map(v => substitutePlaceholders(v, tokens, steamID, profile));
+    }
+
+    /* 发前读板判重：同一作者 + 相同文案（Spintax 模板比对全部分支），或落在指定时间窗内。 */
+    function findDuplicateComment(comments, ownAccount, mode, renderedText, variants = null) {
         const own = (comments || []).filter(c => c && c.authorSteamId64 === ownAccount);
         if (!own.length) return null;
         if (mode === 'same') {
-            const target = String(renderedText || '').replace(/\s+/g, ' ').trim();
-            return own.find(c => c.text === target) || null;
+            const normalize = text => String(text || '').replace(/\s+/g, ' ').trim();
+            const targets = new Set([normalize(renderedText)]);
+            for (const variant of variants || []) {
+                const v = normalize(variant);
+                if (v) targets.add(v);
+            }
+            return own.find(c => targets.has(c.text)) || null;
         }
         const winSec = mode === '1d' ? 86400 : mode === '7d' ? 604800 : mode === '30d' ? 2592000 : 0;
         if (!winSec) return null;
@@ -4885,7 +5164,7 @@
         $('#fp_pause span').text(t(on && job && job.paused ? 'resumeBtn' : 'pauseBtn'));
         $('#fp_poster_gui').find(
             '#fp_lang_select, #fp_reset_round, #fp_select_all, #fp_invert_sel, #fp_select_online, #fp_select_visible, #fp_unselect_visible, ' +
-            '#fp_save_sel, #fp_clear_sel, #fp_import_failed, #fp_purge_not_allowed, ' +
+            '#fp_save_sel, #fp_clear_sel, #fp_select_new, #fp_clean_stale, #fp_import_failed, #fp_purge_not_allowed, ' +
             '#fp_scheme_select, #fp_scheme_name, #fp_scheme_save, #fp_scheme_load, #fp_scheme_exclude, #fp_scheme_del, ' +
             '#fp_save_exclude, #fp_clear_exclude, ' +
             '#fp_tpl_select, #fp_tpl_name, #fp_tpl_save, #fp_tpl_del, #fp_insert_name, #fp_insert_alias, #fp_clear_msg, #fp_preview_btn, ' +
@@ -5557,7 +5836,7 @@
         }
 
         /* 发前读板结果：命中重复直接记为已完成，读板失败绝不写任何记录。 */
-        function onBoardFetched(id, renderedComment, boardRes) {
+        function onBoardFetched(id, renderedComment, boardRes, template = '', profile = null) {
             if (_job !== job) return;
             if (job.stopReason) {
                 job.inFlight = false;
@@ -5576,7 +5855,8 @@
                     afterBoardSettle();
                     return;
                 }
-                const duplicate = findDuplicateComment(boardRes.comments, job.account, mode, renderedComment);
+                const duplicate = findDuplicateComment(boardRes.comments, job.account, mode, renderedComment,
+                    mode === 'same' ? enumerateSpintaxVariants(template, id, profile) : null);
                 if (duplicate) {
                     job.consecutiveRate = 0;
                     let saved = true;
@@ -5697,10 +5977,11 @@
                     continue;
                 }
                 // 3.3.0 发前读板防重：先读对方最近 6 条留言，命中即跳过，绝不写 fp_inflight。
-                if (job.kind === 'send' && getBoardCheckMode() !== 'off') {
+                // 重试 / 单条补发同样先读板，避免对回执不明的好友重复留言。
+                if (job.kind !== 'verify' && getBoardCheckMode() !== 'off') {
                     job.inFlight = true;
                     renderJobProgress(job);
-                    fetchProfileComments(job, id, (boardRes) => onBoardFetched(id, renderedComment, boardRes));
+                    fetchProfileComments(job, id, (boardRes) => onBoardFetched(id, renderedComment, boardRes, resolved.template, profile));
                     return;
                 }
                 dispatchCommentPost(id, renderedComment);
@@ -6291,6 +6572,8 @@
             const boardMode = getBoardCheckMode();
             if (boardMode !== 'off') {
                 lines.push(t('confirmBoardCheck', { mode: boardCheckModeLabel(boardMode) }));
+            } else {
+                lines.push(t('confirmBoardCheckOffTip'));
             }
         }
         if (uncertainCount) lines.push(t('confirmUncertainWarn', { n: uncertainCount }));
