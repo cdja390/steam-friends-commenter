@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.5.2
+// @version      3.5.3
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
@@ -3343,6 +3343,12 @@
     color: #a4d7f5;
     text-decoration: underline;
 }
+#fp_poster_gui .fp-inline-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
 #fp_poster_gui .fp-check-label {
     display: inline-flex;
     align-items: center;
@@ -4119,7 +4125,7 @@
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.5.2</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.5.3</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -4167,10 +4173,12 @@
                 ${[2, 4, 6, 8, 12].map((s) =>
                     `<button type="button" class="fp-delay-preset btn_darkblue_white_innerfade btn_medium" data-sec="${s}"><span>${s}s</span></button>`
                 ).join('')}
-                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('batchLimitLabel'))}</span>
-                <select id="fp_batch_limit" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('batchLimitTitle'))}">
-                    ${BATCH_LIMIT_VALUES.map((n) => `<option value="${n}"${n === currentLimit ? ' selected' : ''}>${escapeHtml(n === 0 ? t('batchLimitUnlimited') : t('batchLimitOpt', { n }))}</option>`).join('')}
-                </select>
+                <span class="fp-inline-group">
+                    <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('batchLimitLabel'))}</span>
+                    <select id="fp_batch_limit" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('batchLimitTitle'))}">
+                        ${BATCH_LIMIT_VALUES.map((n) => `<option value="${n}"${n === currentLimit ? ' selected' : ''}>${escapeHtml(n === 0 ? t('batchLimitUnlimited') : t('batchLimitOpt', { n }))}</option>`).join('')}
+                    </select>
+                </span>
                 <label class="fp-check-label" title="${escapeHtml(t('jitterTitle'))}">
                     <input id="fp_jitter" type="checkbox"${prefs.jitter ? ' checked' : ''}>${escapeHtml(t('jitterLabel'))}
                 </label>
@@ -4180,12 +4188,14 @@
                 <label class="fp-check-label" title="${escapeHtml(t('notifyTitle'))}">
                     <input id="fp_notify" type="checkbox"${prefs.desktopNotify ? ' checked' : ''}>${escapeHtml(t('notifyLabel'))}
                 </label>
-                <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('boardCheckLabel'))}</span>
-                <select id="fp_board_check" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('boardCheckTitle'))}">
-                    ${BOARD_CHECK_MODES.map((m) =>
-                        `<option value="${m}"${sanitizeBoardCheck(prefs.boardCheck) === m ? ' selected' : ''}>${escapeHtml(boardCheckModeLabel(m))}</option>`
-                    ).join('')}
-                </select>
+                <span class="fp-inline-group">
+                    <span style="color:#8f98a0; font-size:12px;">${escapeHtml(t('boardCheckLabel'))}</span>
+                    <select id="fp_board_check" class="fp-select" style="font-size:11px; padding:2px 6px;" title="${escapeHtml(t('boardCheckTitle'))}">
+                        ${BOARD_CHECK_MODES.map((m) =>
+                            `<option value="${m}"${sanitizeBoardCheck(prefs.boardCheck) === m ? ' selected' : ''}>${escapeHtml(boardCheckModeLabel(m))}</option>`
+                        ).join('')}
+                    </select>
+                </span>
                 <span id="fp_delay_hint" style="color:#8ed621; font-size:11px;"></span>
             </div>
             <div class="fp-row">
