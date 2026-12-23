@@ -46,9 +46,20 @@ header { background: #0a1522da; border-bottom: 1px solid var(--line); }
 .brand { font-weight: 600; color: var(--white); font-size: 1.1rem; }
 .brand svg { color: var(--cyan); width: 2rem; height: 2rem; }
 .release { color: var(--muted); font-size: .9rem; }
+.langs { display: flex; gap: .35rem; }
+.langs button {
+  min-height: 2rem;
+  padding: .15rem .7rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: .85rem;
+}
+.langs button[aria-pressed="true"] { color: #09243b; background: var(--cyan); border-color: transparent; }
 .intro { margin: clamp(2rem, 5vw, 3.75rem) 0 1.5rem; }
 h1 { font-size: clamp(1.5rem, 4.8vw, 2.65rem); line-height: 1.3; }
-h1 span { color: var(--cyan); }
+h1 > span:first-child { color: var(--cyan); }
 .intro p { margin-top: .65rem; color: #bdd4e6; }
 
 nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }

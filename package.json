@@ -1,6 +1,6 @@
 {
     "name": "steam-friends-commenter",
-    "version": "3.5.1",
+    "version": "3.5.2",
     "description": "Account-scoped Steam friends batch commenter userscript with bilingual (ZH/EN) UI, collapsible mini-bar, batch caps, card status filters, Spintax + dry-run preview, pre-send comment-board anti-duplicate reading, one-click verification of pending receipts, true pause/resume, desktop notifications, cross-tab locking, receipt verification, templates, and rate-limit cooldown.",
     "license": "MIT",
     "author": "QALAN",

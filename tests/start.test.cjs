@@ -53,8 +53,8 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function offlinePage(t, failOnce = false) {
-    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+async function offlinePage(t, failOnce = false, locale = 'zh-CN') {
+    const ctx = await browser.newContext({ serviceWorkers: 'block', locale });
     const errors = [];
     t.after(async () => {
         await ctx.close();
@@ -199,6 +199,58 @@ test('剪贴板被拒后尝试备用复制，失败时提供提示并清理临�
     await page.locator('#copy-bookmark').click();
     await page.locator('#bookmark-status', { hasText: '复制失败' }).waitFor();
     assert.equal(await page.locator('textarea').count(), 0);
+});
+
+async function checkEnglishGuide(page) {
+    assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    assert.match(await page.title(), /Steam/);
+    const content = await page.evaluate(() => [document.title, document.querySelector('main').innerText,
+        document.querySelector('footer').innerText, ...Array.from(document.querySelectorAll('[aria-label], [title]'),
+            node => node.getAttribute('aria-label') || node.title)].join('\n'));
+    assert.doesNotMatch(content, /[\u3400-\u9fff]/);
+    for (const id of ['console', 'bookmark', 'userscript', 'first-use']) {
+        const section = page.locator('#' + id);
+        assert.equal(await section.locator('li').count(), 3);
+        assert.ok((await section.locator('h2').innerText()).trim());
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+test('英文导航覆盖所有步骤、重试与复制提示，三个入口仍指向同一脚本', async t => {
+    const page = await offlinePage(t, true, 'en-US');
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(start + '#bookmark');
+    await page.locator('#retry').waitFor();
+    await checkEnglishGuide(page);
+    assert.match(await page.locator('#version').innerText(), /failed|unable|unavailable|could not/i);
+    await page.locator('#retry').click();
+    const manual = await copy(page, 'console');
+    const bookmark = await copy(page, 'bookmark');
+    assert.ok(manual.includes(source.trim()));
+    assert.ok(decodeURIComponent(bookmark.slice('javascript:'.length)) === manual);
+    assert.ok(bookmark === await page.locator('#bookmark-link').getAttribute('href'));
+    assert.equal(await copy(page, 'install'), await page.locator('#install-link').getAttribute('href'));
+    for (const id of ['console', 'bookmark', 'install']) {
+        assert.match(await page.locator(`#${id}-status`).innerText(), /copied/i);
+    }
+    await page.evaluate(() => {
+        navigator.clipboard.writeText = async () => { throw new Error('Denied'); };
+        document.execCommand = () => false;
+    });
+    await page.locator('#copy-console').click();
+    await page.locator('#console-status', { hasText: /GitHub/i }).waitFor();
+    await checkEnglishGuide(page);
+    assert.equal(await page.evaluate(() => location.hash), '#bookmark');
+});
+
+test('站点存储不可用时仍能通过英文深链启动并复制', async t => {
+    const page = await offlinePage(t);
+    await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
+        get() { throw new DOMException('Blocked', 'SecurityError'); }
+    }));
+    await page.goto(start + '?lang=en#console');
+    assert.ok((await copy(page, 'console')).includes(source.trim()));
+    await checkEnglishGuide(page);
 });
 
 test('安装链接指向 raw 主分支', async t => {
