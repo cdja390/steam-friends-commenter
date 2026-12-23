@@ -1,7 +1,7 @@
 # Steam 好友批量留言助手 (Steam Friends Commenter)
 
 [![CI Tests](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml/badge.svg)](https://github.com/cdja390/steam-friends-commenter/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-3.5.0-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.5.0)
+[![Version](https://img.shields.io/badge/version-3.5.1-66c0f4.svg)](https://github.com/cdja390/steam-friends-commenter/releases/tag/v3.5.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%23609472-670000.svg)](https://greasyfork.org/zh-CN/scripts/609472-steam-%E5%A5%BD%E5%8F%8B%E6%89%B9%E9%87%8F%E7%95%99%E8%A8%80%E5%8A%A9%E6%89%8B)
 
