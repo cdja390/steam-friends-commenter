@@ -4,7 +4,7 @@
 // @icon         https://steamcommunity.com/favicon.ico
 // @namespace    https://github.com/cdja390/steam-friends-commenter
 // @author       QALAN
-// @version      3.5.3
+// @version      3.5.4
 // @license      MIT
 // @description  按 Steam 账号管理好友选取、排除、公开昵称缓存与文案模板，支持简体中文 / English 双语界面、跨标签串行发送、发前读板防重、一键核验待核实、进度倒计时及限频冷却续发。
 // @description:en  Account-scoped Steam friends batch commenter with ZH/EN bilingual UI, cross-tab serialization, comment-board anti-duplicate reading, one-click verification of pending items, templates, and rate-limit cooldown.
@@ -291,6 +291,7 @@
             ],
             disclaimerBanner: '⚖️ 免责声明：本脚本仅用于 Steam 好友之间相互留言问候，严禁用于垃圾广告、骚扰刷屏、钓鱼诈骗或任何非法用途；因滥用或违反平台条款产生的一切风险与责任由使用者自行承担。',
             creditBy: '作者 QALAN · GitHub 项目',
+            creditSteam: 'Steam 主页（欢迎各位加我的好友~）',
             priorUncertainNote: '（先前请求可能已发送，仍待核实）',
             errWaitIdle: '请在当前任务结束或中止后操作',
             navReasonAccount: '账号变化',
@@ -759,6 +760,7 @@
             ],
             disclaimerBanner: '⚖️ Disclaimer: For friendly greetings among Steam friends only. Spam, harassment, phishing, commercial ads, abuse, and any illegal use are strictly prohibited. Provided "AS IS"; all risks and liabilities rest solely with the user.',
             creditBy: 'By QALAN · GitHub project',
+            creditSteam: 'Steam profile (feel free to add me!)',
             priorUncertainNote: ' (prior request may already be sent; verification needed)',
             errWaitIdle: 'Please wait until the current task finishes or is aborted',
             navReasonAccount: 'account-changed',
@@ -4125,7 +4127,7 @@
         <div id="fp_poster_gui" data-lang="${escapeHtml(activeLang)}"${collapsed ? ' class="fp-collapsed"' : ''}>
             <div class="fp-header">
                 <div style="color:#c6d4df; font-weight:bold; font-size:13px;">
-                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.5.3</span>
+                    ${escapeHtml(t('headerTitle'))} <span style="font-weight:normal;color:#66c0f4;font-size:11px;">v3.5.4</span>
                     <span style="font-weight:normal;color:#8ed621;font-size:11px;margin-left:8px;">${escapeHtml(t('headerAutoSave'))}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -4311,7 +4313,7 @@
                 <ul class="fp-help-list">${helpLis}</ul>
             </details>
             <div id="fp_disclaimer" class="fp-disclaimer">${escapeHtml(t('disclaimerBanner'))}</div>
-            <div id="fp_credit" class="fp-disclaimer"><a href="https://github.com/cdja390/steam-friends-commenter" target="_blank" rel="noopener noreferrer">${escapeHtml(t('creditBy'))}</a></div>
+            <div id="fp_credit" class="fp-disclaimer"><a href="https://github.com/cdja390/steam-friends-commenter" target="_blank" rel="noopener noreferrer">${escapeHtml(t('creditBy'))}</a> · <a href="https://steamcommunity.com/id/QALAN/" target="_blank" rel="noopener noreferrer">${escapeHtml(t('creditSteam'))}</a></div>
             </div>
         </div>`;
 

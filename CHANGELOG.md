@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.5.4] - 2026-12-23
+
+- 脚本面板底部作者栏新增 Steam 主页链接：[QALAN](https://steamcommunity.com/id/QALAN/)（中文显示「欢迎各位加我的好友~」，英文显示 `feel free to add me!`），同步更新双语界面截图。
+- README 与在线使用导航页页脚补齐同一 Steam 主页联系方式，并将书签与 F12 控制台精简版压缩至约 119 KB。
+
 ## [3.5.3] - 2026-12-23
 
 - 修复脚本面板底部作者链接 `QALAN · GitHub 项目` 在深色背景下未指定颜色的问题，改为 Steam 浅蓝色 `#66c0f4`。
