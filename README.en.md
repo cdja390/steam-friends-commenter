@@ -195,6 +195,13 @@ npm run test:all    # Run all checks together
 
 ---
 
+## Contact
+
+- **Steam profile**: [QALAN](https://steamcommunity.com/id/QALAN/) — Feel free to add me as a friend!
+- **Issues & feedback**: [GitHub Issues](https://github.com/cdja390/steam-friends-commenter/issues)
+
+---
+
 ## Disclaimer & Credits
 
 > Read [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md) for the full bilingual terms.

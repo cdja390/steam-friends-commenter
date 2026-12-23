@@ -59,6 +59,7 @@
         storage: '<strong>Keep site storage enabled for Steam Community.</strong> Clearing it removes drafts, sent history, and exclusions, which can cause duplicate comments.',
         footerRule: 'For greetings and good wishes between friends only. Advertising, harassment, and flooding are prohibited. Follow the Steam platform rules.',
         footerRepo: 'GitHub repository',
+        footerSteam: 'Steam profile (feel free to add me!)',
         footerTerms: 'Disclaimer',
         retry: 'Reload',
         reading: 'Reading version',

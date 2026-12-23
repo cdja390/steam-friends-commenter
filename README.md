@@ -195,6 +195,13 @@ npm run test:all    # 一次执行全部检查
 
 ---
 
+## 联系方式
+
+- **Steam 主页**：[QALAN](https://steamcommunity.com/id/QALAN/) — 欢迎各位加我的好友~
+- **问题反馈**：[GitHub Issues](https://github.com/cdja390/steam-friends-commenter/issues)
+
+---
+
 ## 免责声明与致谢
 
 > 完整中英文条款请阅读 [DISCLAIMER.md](https://github.com/cdja390/steam-friends-commenter/blob/main/DISCLAIMER.md)。
