@@ -3335,6 +3335,14 @@
     font-size: 11px;
     line-height: 1.5;
 }
+#fp_poster_gui #fp_credit a {
+    color: #66c0f4;
+    text-decoration: none;
+}
+#fp_poster_gui #fp_credit a:hover {
+    color: #a4d7f5;
+    text-decoration: underline;
+}
 #fp_poster_gui .fp-check-label {
     display: inline-flex;
     align-items: center;
@@ -3418,6 +3426,14 @@
 }
 .friend_block_v2:has(.fp-card-edit-btn) {
     position: relative;
+}
+.friend_block_v2:has(.fp-card-edit-btn)[data-fp-badge]::after {
+    right: 34px;
+}
+.friend_block_v2:has(.fp-card-meta:not(:empty))[data-fp-badge]::after {
+    top: 4px;
+    right: 6px;
+    bottom: auto;
 }
 .friend_block_v2:has(.fp-card-meta:not(:empty)) {
     padding-bottom: 20px;
