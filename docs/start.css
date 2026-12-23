@@ -127,7 +127,7 @@ button, .actions a {
   text-decoration: none;
   cursor: pointer;
 }
-#retry, #copy-install, #bookmark-link {
+#retry, #copy-install, #copy-console-full, #bookmark-link {
   background: #203d55;
   border-color: #537895;
   color: #ace7ff;
@@ -135,7 +135,7 @@ button, .actions a {
 #bookmark-link { border-style: dashed; cursor: grab; }
 button:enabled:hover, .actions a[href]:hover { filter: brightness(1.15); }
 #install-link:hover { color: #071d2e; }
-#bookmark-link[href]:hover, #copy-install:hover, #retry:hover { color: white; border-color: var(--cyan); }
+#bookmark-link[href]:hover, #copy-install:hover, #copy-console-full:hover, #retry:hover { color: white; border-color: var(--cyan); }
 .actions button:disabled, #bookmark-link[aria-disabled="true"] {
   background: #25394c;
   border-color: #42586c;

@@ -77,7 +77,7 @@
 
 1. 在 Chrome 或 Edge 中按 **Ctrl + Shift + B** 显示书签栏。进入 [书签入口](https://cdja390.github.io/steam-friends-commenter/#bookmark)，把「Steam 好友留言」拖到书签栏。
 2. 拖动不方便时，点「复制完整书签地址」，右键书签栏新建书签，将内容粘贴到书签的「网址」栏并保存。**不要粘贴到浏览器地址栏。**
-3. 切回 [好友列表](https://steamcommunity.com/my/friends/)，点击保存的书签。书签内含保存时的完整脚本，更新时请重新保存。浏览器若截断长书签（当前约 681 KB）或限制运行，请选 F12 或油猴版。
+3. 切回 [好友列表](https://steamcommunity.com/my/friends/)，点击保存的书签。书签内含保存时的完整脚本（已前端压缩为单行，约 119 KB），更新时请重新保存。浏览器若截断长书签或限制运行，请选油猴或 F12 版。
 
 </details>
 

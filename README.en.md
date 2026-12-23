@@ -77,7 +77,7 @@ Rendered in headless Chrome on a simulated friends page using fictional demo dat
 
 1. In Chrome or Edge, press **Ctrl + Shift + B** to show the bookmarks bar. Open the [bookmark instructions](https://cdja390.github.io/steam-friends-commenter/?lang=en#bookmark) and drag the Steam Friends Commenter bookmark to the bar.
 2. If dragging is inconvenient, click the button to copy the full bookmark URL, right-click the bookmarks bar, create a bookmark, paste into its **URL** field, and save. **Do not paste it into the address bar.**
-3. Return to [your friends list](https://steamcommunity.com/my/friends/) and click the saved bookmark. It contains the full script as saved — save again to update. If your browser truncates long bookmarks (~681 KB) or blocks execution, use F12 or the userscript method.
+3. Return to [your friends list](https://steamcommunity.com/my/friends/) and click the saved bookmark. It contains the full script compressed into a single line (~119 KB) — save again to update. If your browser truncates long bookmarks or blocks execution, use the userscript or F12 method.
 
 </details>
 

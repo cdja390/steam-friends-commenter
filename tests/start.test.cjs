@@ -99,6 +99,17 @@ async function copy(page, kind) {
     return page.evaluate(() => window.copied);
 }
 
+async function decodeCompact(page, code) {
+    return page.evaluate(async raw => {
+        const match = /const t="([A-Za-z0-9\-_]+)"/.exec(raw);
+        if (!match) return null;
+        const b64 = match[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = b64 + '='.repeat((4 - b64.length % 4) % 4);
+        const bytes = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+        return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }, code);
+}
+
 async function execute(page, kind, text) {
     await page.evaluate(({ kind, text }) => {
         if (kind === 'bookmark') {
@@ -126,10 +137,17 @@ for (const kind of ['console', 'bookmark', 'userscript']) {
             text = await copy(page, kind);
             // 只断言布尔值，避免失败时输出整个脚本或书签。
             if (kind === 'console') {
-                assert.ok(text.includes(source.trim()), '控制台代码未包含当前用户脚本');
+                const full = await copy(page, 'console-full');
+                assert.ok(!text.includes('\n'), '精简控制台代码应为单行');
+                assert.ok(text.length < 160000 && text.length < full.length / 2, `精简版未明显压缩: ${text.length} vs ${full.length}`);
+                assert.ok(full.includes(source.trim()), '可读源码未包含当前用户脚本');
+                assert.equal(await decodeCompact(page, text), full, '精简版解压内容与可读源码不一致');
             } else {
-                assert.ok(text.startsWith('javascript:') && text.length >= source.trim().length, '书签格式或长度异常');
+                assert.ok(text.startsWith('javascript:') && !text.includes('\n'), '书签格式异常');
+                assert.ok(text.length < 160000, `压缩书签体积过大: ${text.length}`);
                 assert.ok(text === await page.locator('#bookmark-link').getAttribute('href'), '书签与复制内容不一致');
+                const full = await copy(page, 'console-full');
+                assert.equal(await decodeCompact(page, decodeURIComponent(text.slice('javascript:'.length))), full, '书签解压内容与可读源码不一致');
             }
         }
         const panels = page.locator('[id="fp_poster_gui"]');
@@ -155,12 +173,14 @@ for (const kind of ['console', 'bookmark', 'userscript']) {
 test('手动入口和油猴同时运行也只注册一次，导航仍可用', async t => {
     const page = await offlinePage(t);
     await page.goto(start);
-    const manual = await copy(page, 'console');
+    const manual = await copy(page, 'console-full');
+    const compact = await copy(page, 'console');
     const bookmark = await copy(page, 'bookmark');
-    assert.ok(decodeURIComponent(bookmark.slice('javascript:'.length)) === manual);
+    assert.equal(await decodeCompact(page, compact), manual);
+    assert.equal(await decodeCompact(page, decodeURIComponent(bookmark.slice('javascript:'.length))), manual);
     assert.equal(await page.locator('#version').textContent(), 'v' + require('../package.json').version);
     assert.equal(await page.locator('pre, textarea, code').count(), 0);
-    for (const id of ['console', 'bookmark', 'userscript']) {
+    for (const id of ['userscript', 'bookmark', 'console']) {
         await page.locator(`nav a[href="#${id}"]`).click();
         assert.equal(await page.evaluate(() => location.hash), '#' + id);
         await page.locator('#' + id).waitFor();
@@ -175,7 +195,7 @@ test('手动入口和油猴同时运行也只注册一次，导航仍可用', as
         };
     });
     await execute(page, 'userscript', source);
-    await execute(page, 'console', manual);
+    await execute(page, 'console', compact);
     await execute(page, 'bookmark', bookmark);
     await page.locator('#fp_poster_gui').waitFor();
     await page.waitForTimeout(1500);
@@ -194,7 +214,7 @@ test('剪贴板被拒后尝试备用复制，失败时提供提示并清理临�
             return true;
         };
     });
-    assert.ok((await copy(page, 'console')).includes(source.trim()));
+    assert.ok((await copy(page, 'console-full')).includes(source.trim()));
     await page.evaluate(() => { document.execCommand = () => false; });
     await page.locator('#copy-bookmark').click();
     await page.locator('#bookmark-status', { hasText: '复制失败' }).waitFor();
@@ -224,10 +244,12 @@ test('英文导航覆盖所有步骤、重试与复制提示，三个入口仍�
     await checkEnglishGuide(page);
     assert.match(await page.locator('#version').innerText(), /failed|unable|unavailable|could not/i);
     await page.locator('#retry').click();
-    const manual = await copy(page, 'console');
+    const manual = await copy(page, 'console-full');
+    const compact = await copy(page, 'console');
     const bookmark = await copy(page, 'bookmark');
     assert.ok(manual.includes(source.trim()));
-    assert.ok(decodeURIComponent(bookmark.slice('javascript:'.length)) === manual);
+    assert.equal(await decodeCompact(page, compact), manual);
+    assert.equal(await decodeCompact(page, decodeURIComponent(bookmark.slice('javascript:'.length))), manual);
     assert.ok(bookmark === await page.locator('#bookmark-link').getAttribute('href'));
     assert.equal(await copy(page, 'install'), await page.locator('#install-link').getAttribute('href'));
     for (const id of ['console', 'bookmark', 'install']) {
@@ -249,7 +271,7 @@ test('站点存储不可用时仍能通过英文深链启动并复制', async t 
         get() { throw new DOMException('Blocked', 'SecurityError'); }
     }));
     await page.goto(start + '?lang=en#console');
-    assert.ok((await copy(page, 'console')).includes(source.trim()));
+    assert.ok((await copy(page, 'console-full')).includes(source.trim()));
     await checkEnglishGuide(page);
 });
 
@@ -268,6 +290,23 @@ test('手机宽度下用户脚本加载失败后可重试，页面无横向溢�
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(start);
     await page.locator('#retry').click();
-    assert.ok((await copy(page, 'console')).includes(source.trim()), '重试后未取得当前脚本');
+    assert.ok((await copy(page, 'console-full')).includes(source.trim()), '重试后未取得当前脚本');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '页面横向溢出');
+});
+
+test('不支持 CompressionStream 时自动回退未压缩源码与书签', async t => {
+    const page = await offlinePage(t);
+    await page.addInitScript(() => {
+        Object.defineProperty(window, 'CompressionStream', { value: undefined, configurable: true });
+    });
+    await page.goto(start);
+    const manual = await copy(page, 'console-full');
+    const fallbackConsole = await copy(page, 'console');
+    const fallbackBookmark = await copy(page, 'bookmark');
+    assert.equal(fallbackConsole, manual);
+    assert.equal(decodeURIComponent(fallbackBookmark.slice('javascript:'.length)), manual);
+    await page.goto(friends);
+    await execute(page, 'bookmark', fallbackBookmark);
+    await page.locator('#fp_poster_gui').waitFor();
+    assert.equal(await page.evaluate(() => window.attempts), 0);
 });
