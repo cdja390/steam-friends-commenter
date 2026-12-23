@@ -208,6 +208,7 @@ npm run test:all    # 一次执行全部检查
 
 - **适用范围与禁止滥用**：仅用于 Steam 好友间日常问候与祝福；严禁垃圾广告、商业/灰产引流、骚扰刷屏、钓鱼诈骗、恶意链接分发或任何违反法律法规及平台规则的用途。
 - **合规与责任自担**：[Steam 订户协议（SSA §4.C）](https://store.steampowered.com/agreement/#4) 对未经授权的脚本/自动化交互有所限制，[Steam 在线行为规范](https://store.steampowered.com/online_conduct) 亦严禁垃圾信息与刷屏。软件按「现状」提供（默认间隔 4 秒，可调 `1–120` 秒，每轮需手动确认且绝不自动发送）；因滥用、违约或违法使用导致的一切风险与责任由**使用者本人独立承担**。
+- **AI 辅助开发**：本项目代码、测试与文档几乎全部在 AI 辅助下完成，并经离线回归与无头 Chrome 测试验证。
 - **开源许可与灵感**：按 **[MIT License](https://github.com/cdja390/steam-friends-commenter/blob/main/LICENSE)** 开源发布（Author: `QALAN`）；发布或再分发时请自行核实全部衍生/重构代码符合授权要求。最初功能思路与早期灵感来源于 **Royalgamer06 / Revadike** 在 Greasy Fork 发布的 [Steam Community - Friends Poster (#26001)](https://greasyfork.org/en/scripts/26001-steam-community-friends-poster)（原页面未标注开源协议），特此致谢。
 
 [![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)
