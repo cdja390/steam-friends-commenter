@@ -275,14 +275,13 @@ test('站点存储不可用时仍能通过英文深链启动并复制', async t 
     await checkEnglishGuide(page);
 });
 
-test('安装链接指向 raw 主分支', async t => {
+test('安装链接指向 GitHub Pages 上的同源脚本', async t => {
     const page = await offlinePage(t);
     await page.goto(start);
     const install = await copy(page, 'install');
     assert.ok(install === await page.locator('#install-link').getAttribute('href'), '安装链接与复制内容不一致');
-    assert.ok(['main', 'refs/heads/main'].some(branch =>
-        install === `https://raw.githubusercontent.com/cdja390/steam-friends-commenter/${branch}/${filename}`
-    ), '安装链接未指向 raw 主分支');
+    // Pages 与引导页同源部署，比 raw.githubusercontent.com 更稳定；油猴会从安装地址检查更新。
+    assert.equal(install, start + filename, '安装链接未指向 Pages 上的脚本');
 });
 
 test('手机宽度下用户脚本加载失败后可重试，页面无横向溢出', async t => {

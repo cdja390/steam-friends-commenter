@@ -88,7 +88,7 @@
 2. 到 [油猴入口](https://cdja390.github.io/steam-friends-commenter/#userscript) 点击「安装油猴脚本」并在管理器确认；也可复制安装链接，在管理器中选择从网址安装。已有旧版时请先停用旧脚本。
 3. 打开或刷新 [好友列表](https://steamcommunity.com/my/friends/)，确认管理器已允许脚本在 Steam 社区运行。更新可通过管理器检查，或重新访问安装入口。
 
-> 可选来源为 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609472)，该页面的版本以其实际发布记录为准。GitHub 版使用 [主分支脚本](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js)。**请勿同时启用两个来源。**
+> 可选来源为 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609472)，该页面的版本以其实际发布记录为准。GitHub 版使用 [Pages 上的主分支脚本](https://cdja390.github.io/steam-friends-commenter/steam-friends-commenter.user.js)（备用：[raw 地址](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js)）。**请勿同时启用两个来源。**
 
 </details>
 

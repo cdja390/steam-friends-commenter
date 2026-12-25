@@ -88,7 +88,7 @@ Rendered in headless Chrome on a simulated friends page using fictional demo dat
 2. Open the [userscript instructions](https://cdja390.github.io/steam-friends-commenter/?lang=en#userscript), click install, and confirm in your manager — or copy the URL to install from a link. Disable any older version first.
 3. Open or refresh [your friends list](https://steamcommunity.com/my/friends/) and confirm the manager allows running on Steam Community. Update from your manager or revisit the setup page.
 
-> [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609472) is an optional source (check its page for its published version). The GitHub version uses the [main branch script](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js). **Do not enable both at once.**
+> [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609472) is an optional source (check its page for its published version). The GitHub version uses the [main branch script on Pages](https://cdja390.github.io/steam-friends-commenter/steam-friends-commenter.user.js) (fallback: [raw URL](https://raw.githubusercontent.com/cdja390/steam-friends-commenter/main/steam-friends-commenter.user.js)). **Do not enable both at once.**
 
 </details>
 

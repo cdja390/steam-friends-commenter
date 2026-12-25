@@ -9,9 +9,17 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  offline-tests:
+  tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,15 +28,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Syntax check
         run: npm run check
 
-      - name: Run offline test suites (regression, UX, i18n)
+      - name: Offline test suites (incl. version consistency)
         run: npm test
 
-      - name: Test guide and launch methods in Chrome
-        run: node --test --test-reporter=spec tests/start.test.cjs
+      - name: Chrome suites (userscript fixtures, guide and launch methods)
+        run: npm run test:chrome

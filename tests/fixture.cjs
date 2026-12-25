@@ -6,14 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-function resolveDep(pkgPath) {
-    const rootNodeModules = path.resolve(__dirname, '../node_modules', pkgPath);
-    if (fs.existsSync(rootNodeModules)) return require(rootNodeModules);
-    return require(path.resolve(__dirname, '../.agents/workspaces/codex--a41b4c07/scratch/test-deps/node_modules', pkgPath));
-}
-
-const { JSDOM, VirtualConsole } = resolveDep('jsdom');
-const jquery = resolveDep('jquery');
+// Dev dependencies come from the project's node_modules (run `npm ci` first).
+const { JSDOM, VirtualConsole } = require('jsdom');
+const jquery = require('jquery');
 
 const root = path.resolve(__dirname, '..');
 const scriptPath = path.join(root, 'steam-friends-commenter.user.js');
@@ -197,6 +192,6 @@ async function fixture(t, options = {}) {
 }
 
 module.exports = {
-    fixture, receipt, seedReceipts, script, scriptPath, root, resolveDep,
+    fixture, receipt, seedReceipts, script, scriptPath, root,
     A, B, C, D, E, F, G, H, unknown, rate, denied, listPath, syntheticAccount, crypto
 };

@@ -10,7 +10,7 @@
     },
     "scripts": {
         "check": "node --check steam-friends-commenter.user.js && node --check docs/start.js",
-        "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs tests/v340.test.cjs tests/reliability.test.cjs tests/prototype.test.cjs tests/board-fallback.test.cjs tests/edge-cases.test.cjs tests/review-fixes.test.cjs",
+        "test": "node --test --test-reporter=spec tests/regression.test.cjs tests/ux.test.cjs tests/i18n.test.cjs tests/v320.test.cjs tests/v330.test.cjs tests/v340.test.cjs tests/reliability.test.cjs tests/prototype.test.cjs tests/board-fallback.test.cjs tests/edge-cases.test.cjs tests/review-fixes.test.cjs tests/version.test.cjs",
         "test:v340": "node --test --test-reporter=spec tests/v340.test.cjs",
         "test:chrome": "node --test --test-reporter=spec tests/chrome.test.cjs tests/start.test.cjs",
         "test:all": "npm run check && npm test && npm run test:chrome"

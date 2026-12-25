@@ -6,16 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { receipt } = require('./fixture.cjs');
-function resolveModule(subpath, fallbackSubpath) {
-    const rootCandidate = path.resolve(__dirname, '../node_modules', subpath);
-    if (fs.existsSync(rootCandidate)) return rootCandidate;
-    return path.resolve(__dirname, '../.agents/workspaces/codex--a41b4c07/scratch', fallbackSubpath);
-}
-
-const { chromium } = require(resolveModule('playwright-core', 'browser-deps/node_modules/playwright-core'));
+// Dev dependencies come from the project's node_modules (run `npm ci` first).
+const { chromium } = require('playwright-core');
 const root = path.resolve(__dirname, '..');
 const code = fs.readFileSync(path.join(root, 'steam-friends-commenter.user.js'), 'utf8');
-const jquery = fs.readFileSync(resolveModule('jquery/dist/jquery.js', 'test-deps/node_modules/jquery/dist/jquery.js'), 'utf8');
+const jquery = fs.readFileSync(require.resolve('jquery/dist/jquery.js'), 'utf8');
 const one = '12345999999999998', two = '12345999999999997';
 const id = '12345000000000001', other = '12345000000000002';
 const base = 'https://fixture.invalid';
