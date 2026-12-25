@@ -118,5 +118,3 @@
 
 ## [2.8.9] - 2026-12-05 (Internal)
 - 新增按登录账号隔离存储、跨标签 Web Locks / IndexedDB 互斥锁、发件前在途持久化恢复、HTTP 403/5xx/超时待核实防重复（方案 C）及局部好友列表合并优化。
-
-[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)
