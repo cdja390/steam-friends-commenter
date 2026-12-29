@@ -289,7 +289,8 @@ test('发送期间所有改状态操作共用互斥，查看、导出、中止�
         reader.onerror = fail;
         reader.readAsText(f.downloads[0]);
     });
-    assert.deepEqual(Object.keys(data).sort(), ['count', 'entries', 'exportedAt', 'kind', 'version']);
+    assert.deepEqual(Object.keys(data).sort(), ['account', 'count', 'entries', 'exportedAt', 'kind', 'version']);
+    assert.equal(data.account, syntheticAccount);
     assert.equal(data.kind, 'steam-friends-poster-failed');
     assert.equal(data.version, 1);
     assert.equal(data.count, 2);

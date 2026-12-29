@@ -314,6 +314,7 @@
             logAutoRestoreFailed: '自动恢复选取失败（好友列表可能未完全加载），可点击「恢复选取」手动尝试',
             logListEmptyKeepWork: '好友列表仍为空，已保留工作选取',
             confirmClearOnSave: '当前没有勾选任何好友，保存将清空已保存的选取。确定？',
+            logSaveNeedsManage: '已切回管理模式并恢复勾选，请核对后再点一次保存',
             logSavedSelection: '已保存工作选取 {total} 人，其中未加载的 {retained} 人已保留',
             logNoVisibleCards: '当前没有可见的好友卡片，未改动选取',
             logInvertedSel: '🔀 已反选当前可见 {total} 人：新勾选 {ticked} 人，取消 {unticked} 人（共已选 {selected} 人）',
@@ -338,6 +339,7 @@
             alertSchemeNameTooLong: '方案名称请控制在 40 个字符以内',
             confirmSaveEmptyScheme: '当前页面勾选为 0 人，将保存为空方案「{name}」。\n之后载入该方案会清空勾选，方便重新勾选要删除的好友。\n现在不会改动工作选取（仍为 {sel} 人）。确定？',
             confirmOverwriteScheme: '方案「{name}」已存在（{oldN} 人），要用当前 {newN} 人覆盖吗？',
+            confirmOverwriteSchemeEmpty: '方案「{name}」已有 {oldN} 人。当前页面勾选为 0 人，保存会把它改成空方案。\n现在不会改动工作选取（仍为 {sel} 人）。确定覆盖？',
             logSavedEmptyScheme: '已保存空方案「{name}」（载入后会清空勾选）',
             logSavedScheme: '已保存方案「{name}」，共 {n} 人',
             logSavedSchemeRetained: '（含未加载的 {n} 人）',
@@ -511,6 +513,7 @@
             importFileLabel: '\n文件：{filename}',
             importMergeNote: '新增 {added} 条，更新 {updated} 条{skipNote}',
             confirmImport: '导入 {count} 条失败记录。\n{mergeNote}{fileLabel}\n\n确定导入？',
+            confirmImportOtherAccount: '这份失败记录来自账号 {from}，当前登录的是 {to}。\n导入后补发，会把留言发给 {from} 的这 {count} 位好友。确定导入？',
             logImported: '已导入失败记录 {count} 条（{mergeNote}）',
             alertAbortBeforeImport: '正在发送/重试，请先点「中止」',
             alertImportContextChanged: '任务或账号已变化，请重新导入',
@@ -554,6 +557,7 @@
             confirmNameRemarkWarn: '请确认预览中的昵称不含私人备注后再确定发送。',
             confirmNameMissingCount: '其中 {n} 位好友暂未读取到昵称（将使用默认称呼）。',
             confirmAbsentCount: '其中 {n} 位来自本账号的已保存选取，当前好友列表中尚未显示，请核对后确认。',
+            confirmAbsentRetryCount: '其中 {n} 位不在当前好友列表中，可能已删除好友或来自别的账号，请核对后确认。',
             confirmUncertainWarn: '包含可能已发送的 {n} 人。再次发送可能产生重复留言，请先核实。',
             confirmSkippedLine: '本次跳过：{skipped}',
             confirmStartQuestion: '确定开始？',
@@ -783,6 +787,7 @@
             logAutoRestoreFailed: 'Auto-restore failed (friends list may still be loading); click "Restore Selection" to retry',
             logListEmptyKeepWork: 'Friends list is still empty; kept working selection',
             confirmClearOnSave: 'No friends are currently checked. Saving will clear the stored selection. Continue?',
+            logSaveNeedsManage: 'Switched back to manage mode and restored the checkmarks. Check them, then click Save again.',
             logSavedSelection: 'Saved selection of {total} friend(s) ({retained} unloaded retained)',
             logNoVisibleCards: 'No visible friend cards; selection unchanged',
             logInvertedSel: '🔀 Inverted {total} visible card(s): +{ticked} ticked, -{unticked} unticked ({selected} total selected)',
@@ -807,6 +812,7 @@
             alertSchemeNameTooLong: 'Profile name must be 40 characters or fewer',
             confirmSaveEmptyScheme: '0 friends are checked; this will save an empty profile "{name}".\nLoading it later clears checkboxes without altering your current selection ({sel}) now. Continue?',
             confirmOverwriteScheme: 'Profile "{name}" already exists ({oldN}). Overwrite with {newN} friend(s)?',
+            confirmOverwriteSchemeEmpty: 'Profile "{name}" has {oldN} friend(s). 0 friends are checked, so saving makes it an empty profile.\nYour current selection ({sel}) stays unchanged. Overwrite?',
             logSavedEmptyScheme: 'Saved empty profile "{name}" (clears checkboxes when loaded)',
             logSavedScheme: 'Saved profile "{name}" with {n} friend(s)',
             logSavedSchemeRetained: ' ({n} unloaded retained)',
@@ -980,6 +986,7 @@
             importFileLabel: '\nFile: {filename}',
             importMergeNote: 'added {added}, updated {updated}{skipNote}',
             confirmImport: 'Import {count} failed record(s)?\n{mergeNote}{fileLabel}\n\nProceed?',
+            confirmImportOtherAccount: 'These failed records came from account {from}, but you are signed in as {to}.\nRetrying them would post to {count} friend(s) of {from}. Import anyway?',
             logImported: 'Imported {count} failed record(s) ({mergeNote})',
             alertAbortBeforeImport: 'Currently posting/retrying; please click Abort first',
             alertImportContextChanged: 'Task or account changed; please import again',
@@ -1023,6 +1030,7 @@
             confirmNameRemarkWarn: 'Verify the rendered nickname contains no private Steam remark before sending.',
             confirmNameMissingCount: '{n} friend(s) lack cached nicknames (fallback will be used).',
             confirmAbsentCount: '{n} saved recipient(s) are not currently shown in the visible friends list.',
+            confirmAbsentRetryCount: '{n} recipient(s) are not in your current friends list. They may be removed friends or come from another account.',
             confirmUncertainWarn: 'Includes {n} possibly-sent friend(s). Retrying may post duplicates — check first.',
             confirmSkippedLine: 'Skipped: {skipped}',
             confirmStartQuestion: 'Start now?',
@@ -2062,10 +2070,14 @@
                 }
                 return;
             }
+            let exclude;
+            try { exclude = ExcludeStore.load(true); } catch {
+                appendLog(escapeHtml(progressWarning()));
+                return;
+            }
             _restoring = true;
             ensureManageMode();
 
-            const exclude = ExcludeStore.load();
             const ids = Store.load();
             const pending = manual ? null : KnownPendingStore.load();
             for (const id of exclude) ids.delete(id);
@@ -2173,6 +2185,12 @@
     }
 
     function saveCurrentSelection() {
+        if (!isManaging()) {
+            // Steam 退出管理模式时会去掉卡片的 selected，这时保存会把勾过的人当成没勾。
+            ensureManageMode();
+            syncVisualFromStore();
+            return appendLog(t('logSaveNeedsManage'));
+        }
         const { ids, retained, visible } = mergeVisibleSelection(collectVisualIds());
         if (!visible) return appendLog(t('logListEmptyKeepWork'));
         if (!ids.length && !confirm(t('confirmClearOnSave'))) return;
@@ -2228,11 +2246,14 @@
     function selectOnlineOnly() {
         const allBlocks = [...friendBlocks()].filter(el => getSteamId(el));
         if (!allBlocks.length) return appendLog(t('logListEmptyKeepWork'));
+        let exclude;
+        try { exclude = ExcludeStore.load(true); } catch {
+            return appendLog(escapeHtml(progressWarning()));
+        }
         cancelRestore();
         markManual();
         _restoring = true;
         ensureManageMode();
-        const exclude = ExcludeStore.load();
         const onlineIds = [];
         let excludedSkipped = 0;
         for (const el of allBlocks) {
@@ -2481,7 +2502,10 @@
         const checked = collectVisualIds();
         const { ids, retained } = checked.length ? mergeVisibleSelection(checked) : { ids: [], retained: 0 };
         if (ids.length === 0) {
-            if (!confirm(t('confirmSaveEmptyScheme', { name, sel: Store.size() }))) return;
+            const prompt = SchemeStore.has(name)
+                ? t('confirmOverwriteSchemeEmpty', { name, oldN: SchemeStore.get(name).ids.length, sel: Store.size() })
+                : t('confirmSaveEmptyScheme', { name, sel: Store.size() });
+            if (!confirm(prompt)) return;
         } else if (SchemeStore.has(name)) {
             const old = SchemeStore.get(name);
             if (!confirm(t('confirmOverwriteScheme', { name, oldN: old.ids.length, newN: ids.length }))) return;
@@ -2643,15 +2667,16 @@
         updateCharCount();
     }
 
-    const DYNAMIC_PLACEHOLDER = /\{(name|alias)(?:\|([^}]{0,30}))?\}/g;
+    // 默认称呼不限长度。超过 30 字时旧版会把 {name|…} 当成随机二选一，约一半好友收到字面「name」。
+    const DYNAMIC_PLACEHOLDER = /\{(name|alias)(?:\|([^{}|]*))?\}/g;
     const SPINTAX_GROUP = /\{([^{}|]+(?:\|[^{}|]+)+)\}/g;
 
     function hasNamePlaceholder(text) {
-        return /\{name(?:\|[^}]{0,30})?\}/.test(text);
+        return /\{name(?:\|[^{}|]*)?\}/.test(text);
     }
 
     function hasAliasPlaceholder(text) {
-        return /\{alias(?:\|[^}]{0,30})?\}/.test(text);
+        return /\{alias(?:\|[^{}|]*)?\}/.test(text);
     }
 
     function guardPlaceholders(template) {
@@ -2680,20 +2705,44 @@
         return /\{[^{}|]+(?:\|[^{}|]+)+\}/.test(guardPlaceholders(text).text);
     }
 
+    // 由内向外反复展开，直到没有括号组。嵌套写法 {A|B {x|y}} 只展开一层时，会把 {A|B x} 原样发出去。
+    const SPINTAX_MAX_PASSES = 64;
+
+    function expandSpintax(text, pick) {
+        let s = String(text || '');
+        for (let pass = 0; pass < SPINTAX_MAX_PASSES; pass++) {
+            let changed = false;
+            s = s.replace(SPINTAX_GROUP, (full, body) => {
+                changed = true;
+                return pick(String(body).split('|'));
+            });
+            if (!changed) break;
+        }
+        return s;
+    }
+
     function resolveSpintax(text) {
-        const s = String(text || '');
-        return s.replace(SPINTAX_GROUP, (full, body) => {
-            const parts = String(body).split('|');
-            return parts[Math.floor(Math.random() * parts.length)];
-        });
+        return expandSpintax(text, parts => parts[Math.floor(Math.random() * parts.length)]);
     }
 
     function canRenderBlankSpintax(template, steamID, profile) {
         const { text, tokens } = guardPlaceholders(template);
         const render = part => steamID ? substitutePlaceholders(part, tokens, steamID, profile) : part;
-        const shortest = text.replace(SPINTAX_GROUP, (full, body) =>
-            body.split('|').some(part => !render(part).trim()) ? '' : full);
+        // 每层优先选能渲染为空白的分支，否则保留第一个分支，得到最短的可能结果。
+        const shortest = expandSpintax(text, parts => {
+            const blank = parts.find(part => !render(part).trim());
+            return blank === undefined ? parts[0] : blank;
+        });
         return !render(shortest).trim();
+    }
+
+    // 按每层最长的分支展开，估算这位好友可能收到的最长留言。
+    function longestRenderLength(template, steamID, profile) {
+        const { text, tokens } = guardPlaceholders(template);
+        const render = part => substitutePlaceholders(part, tokens, steamID, profile);
+        const longest = expandSpintax(text, parts =>
+            parts.reduce((best, part) => render(part).length > render(best).length ? part : best, parts[0]));
+        return render(longest).length;
     }
 
     // Parse Spintax first, then insert public names and aliases as literal text.
@@ -3067,7 +3116,9 @@
                 return;
             }
             const selected = Store.load();
-            const excluded = ExcludeStore.load();
+            let excluded;
+            // 排除名单读不出来时，新卡片只同步显示，不自动加入选取。
+            try { excluded = ExcludeStore.load(true); } catch { excluded = null; }
             const selectedBefore = selected.size;
             const selectNew = selectedBefore > 0 || isAutoSelectOnOpenEnabled();
             let visualChange = false;
@@ -3079,7 +3130,7 @@
                 if (name) namePairs.push([id, name]);
                 _selectionObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
                 el._fp_wasSelected = el.classList.contains('selected');
-                if (!_manualSel && !pending.has(id) && !excluded.has(id) && (followAll || (freshNew.has(id) && selectNew))) {
+                if (excluded && !_manualSel && !pending.has(id) && !excluded.has(id) && (followAll || (freshNew.has(id) && selectNew))) {
                     selected.add(id);
                 }
                 if (selected.has(id)) {
@@ -4419,8 +4470,12 @@
         $('#fp_auto_select_open').on('change', function () {
             savePrefs({ autoSelectOnOpen: this.checked });
             if (this.checked) {
+                // 主动打开这个开关表示不再保留空选取，本标签页的手动标记也一并清掉。
                 _manualSel = false;
-                try { localStorage.removeItem(scoped('fp_keep_empty')); } catch { /* ignore */ }
+                try {
+                    localStorage.removeItem(scoped('fp_keep_empty'));
+                    sessionStorage.removeItem(scoped(MANUAL_KEY));
+                } catch { /* ignore */ }
             }
         });
         $('#fp_drawer_advanced').on('toggle', function () {
@@ -6576,6 +6631,7 @@
         const payload = {
             kind: FAILED_EXPORT_KIND,
             version: 1,
+            account: dataAccount || '',
             exportedAt: new Date().toISOString(),
             count: entries.length,
             entries
@@ -6605,7 +6661,7 @@
             items = [data.entries, data.failed, data.items, data.records].find(Array.isArray);
             if (!items) {
                 items = Object.entries(data).filter(([key, value]) =>
-                    !['kind', 'version', 'exportedAt', 'count'].includes(key) &&
+                    !['kind', 'version', 'account', 'exportedAt', 'count'].includes(key) &&
                     (typeof value === 'string' || typeof value === 'number'));
             }
         } else throw new Error(t('errUnrecognizedImport'));
@@ -6636,12 +6692,15 @@
                 entries.set(id, fitImportReason(full, pending));
             }
         }
-        return { entries: [...entries], names: [...names], invalid, numeric };
+        const account = data && !Array.isArray(data) && typeof data.account === 'string' && isSteamId64(data.account.trim())
+            ? data.account.trim()
+            : '';
+        return { entries: [...entries], names: [...names], invalid, numeric, account };
     }
 
     function importFailedRecordsFromText(text, filename) {
         if (_posting || !accountMatches() || !isFriendsPage()) return alert(t('alertImportNotReady'));
-        const { entries, names, invalid, numeric } = parseFailedImport(text);
+        const { entries, names, invalid, numeric, account } = parseFailedImport(text);
         const listJoiner = currentLang() === 'en' ? ', ' : '，';
         const numericNote = numeric ? t('importNumericNote', { n: numeric }) : '';
         if (!entries.length) {
@@ -6678,6 +6737,9 @@
         }
         const fileLabel = filename ? t('importFileLabel', { filename }) : '';
         const mergeNote = t('importMergeNote', { added, updated, skipNote });
+        // 另一个账号的失败记录在这里补发，会把留言发给那个账号的好友。
+        if (account && account !== dataAccount &&
+            !confirm(t('confirmImportOtherAccount', { from: account, to: dataAccount, count: toImport.length }))) return;
         if (!confirm(t('confirmImport', { count: toImport.length, mergeNote, fileLabel }))) return;
         // 导入文件不携带派发凭据，只沿用同一账号本地仍待核实的记录。
         for (const [id] of toImport) {
@@ -6888,7 +6950,7 @@
             if (namePlaceholder && !friendNameById(id, false)) missingNames++;
             usesName ||= namePlaceholder;
             usesAlias ||= aliasPlaceholder;
-            maxLength = Math.max(maxLength, template.length, rendered.length);
+            maxLength = Math.max(maxLength, rendered.length, longestRenderLength(template, id, profile));
             if (index === 0) sample = rendered;
         }
         if (!window.g_sessionID) return alert(t('alertNoSessionId'));
@@ -6925,10 +6987,10 @@
             lines.push(t('confirmNameRemarkWarn'));
             if (missingNames > 0) lines.push(t('confirmNameMissingCount', { n: missingNames }));
         }
+        const visibleIds = new Set(allFriendIds());
+        const absent = plan.ids.filter(id => !visibleIds.has(id)).length;
+        if (absent) lines.push(t(kind === 'send' ? 'confirmAbsentCount' : 'confirmAbsentRetryCount', { n: absent }));
         if (kind === 'send') {
-            const visible = new Set(allFriendIds());
-            const absent = plan.ids.filter(id => !visible.has(id)).length;
-            if (absent) lines.push(t('confirmAbsentCount', { n: absent }));
             const boardMode = getBoardCheckMode();
             if (boardMode !== 'off') {
                 lines.push(t('confirmBoardCheck', { mode: boardCheckModeLabel(boardMode) }));
@@ -7070,7 +7132,7 @@
             ensureManageMode();
             scheduleRestore(() => {
                 if (Store.size() > 0) restoreSelection();
-                else if (isAutoSelectOnOpenEnabled()) applyDefaultAll();
+                else if (isAutoSelectOnOpenEnabled() && !_manualSel) applyDefaultAll();
                 else if (_manualSel) restoreSelection();
             }, 600);
         } else {

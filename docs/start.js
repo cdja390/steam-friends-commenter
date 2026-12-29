@@ -12,6 +12,8 @@
     let compactKB = 0;
     let fullKB = 0;
     let uiLang = 'zh-CN';
+    let loadedSource = '';
+    let buildSeq = 0;
 
     const EN = {
         title: 'Steam Friends Commenter · Setup guide',
@@ -144,6 +146,8 @@
         byId('lang-zh').setAttribute('aria-pressed', String(uiLang === 'zh-CN'));
         byId('lang-en').setAttribute('aria-pressed', String(uiLang === 'en'));
         updateSizeLabels();
+        // 启动器里的提示语是按生成时的语言写死的，切换语言后要重新生成。
+        if (loadedSource) buildLaunchers(loadedSource).catch(() => { /* 保留上一版启动器 */ });
         if (!persist) return;
         try { localStorage.setItem('fp_guide_lang', uiLang); } catch { /* private browsing can block storage */ }
         const url = new URL(location.href);
@@ -191,8 +195,9 @@ ${source}
         const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
         const b64 = bytesToUrlSafeBase64(bytes);
         const failMsg = text('alertDecompress', '当前浏览器无法运行精简启动版，请复制可读源码或安装油猴脚本。');
-        const head = 'void(async()=>{try{if(typeof DecompressionStream!=="function")throw new Error("DecompressionStream unavailable");const t="';
-        const tail = `".replace(/-/g,"+").replace(/_/g,"/"),b=Uint8Array.from(atob(t+"=".repeat((4-t.length%4)%4)),c=>c.charCodeAt(0)),s=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();(0,eval)(s)}catch(e){window.alert(${JSON.stringify(failMsg)}+"\\n"+(e&&e.message||e))}})()`;
+        const head = 'void(async()=>{let s;try{if(typeof DecompressionStream!=="function")throw new Error("DecompressionStream unavailable");const t="';
+        // 只有解码和解压失败才提示「浏览器不支持」；脚本本身的错误交给控制台照常报告。
+        const tail = `".replace(/-/g,"+").replace(/_/g,"/"),b=Uint8Array.from(atob(t+"=".repeat((4-t.length%4)%4)),c=>c.charCodeAt(0));s=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()}catch(e){window.alert(${JSON.stringify(failMsg)}+"\\n"+(e&&e.message||e));return}(0,eval)(s)})()`;
         return {
             raw: head + b64 + tail,
             // Encode only the tiny wrapper so href and getAttribute('href') stay byte-for-byte identical with zero payload bloat.
@@ -245,6 +250,22 @@ ${source}
     byId('lang-zh').addEventListener('click', () => applyLang('zh-CN', true));
     byId('lang-en').addEventListener('click', () => applyLang('en', true));
 
+    // 按当前界面语言生成控制台代码和书签。切换语言时晚完成的旧结果会被丢弃。
+    async function buildLaunchers(source) {
+        const seq = ++buildSeq;
+        const nextManual = manualScript(source);
+        let built = { raw: '', href: '' };
+        try { built = await compactScript(nextManual); } catch { /* 回退到未压缩版本 */ }
+        if (seq !== buildSeq) return;
+        manual = nextManual;
+        fullKB = Math.round(new Blob([manual]).size / 1024);
+        compact = built.raw;
+        compactHref = built.href;
+        compactKB = compact ? Math.round(compact.length / 1024) : 0;
+        bookmark.href = compactHref || ('javascript:' + encodeURIComponent(manual));
+        updateSizeLabels();
+    }
+
     async function load() {
         retry.hidden = true;
         version.textContent = text('readingDots', '正在读取版本…');
@@ -261,18 +282,8 @@ ${source}
                 !source.includes('// @namespace    https://github.com/cdja390/steam-friends-commenter')) {
                 throw new Error('Unexpected userscript');
             }
-            manual = manualScript(source);
-            fullKB = Math.round(new Blob([manual]).size / 1024);
-            try {
-                const built = await compactScript(manual);
-                compact = built.raw;
-                compactHref = built.href;
-            } catch {
-                compact = '';
-                compactHref = '';
-            }
-            compactKB = compact ? Math.round(compact.length / 1024) : 0;
-            bookmark.href = compactHref || ('javascript:' + encodeURIComponent(manual));
+            loadedSource = source;
+            await buildLaunchers(source);
             bookmark.draggable = true;
             bookmark.removeAttribute('aria-disabled');
             byId('copy-console').disabled = false;

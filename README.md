@@ -66,7 +66,7 @@
 <details open>
 <summary><strong>方式一：F12 免安装版（零扩展快速体验）</strong></summary>
 
-1. 到 [控制台入口](https://cdja390.github.io/steam-friends-commenter/#console) 点击「复制控制台代码」。
+1. 到 [控制台入口](https://cdja390.github.io/steam-friends-commenter/#console) 点击「复制精简一行版」（想先看代码可点「复制可读源码」）。
 2. 切回 [好友列表](https://steamcommunity.com/my/friends/)，按 **F12** 并选择 **Console（控制台）**。在输入区粘贴后按回车，稍等约两秒。
 3. 如果浏览器发出安全警告，请停止粘贴，改选油猴版。若复制按钮不可用，可在 [源文件](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js) 顶部使用 GitHub 自带的复制按钮。
 
@@ -76,7 +76,7 @@
 <summary><strong>方式二：书签快捷版（点一下书签即可启动）</strong></summary>
 
 1. 在 Chrome 或 Edge 中按 **Ctrl + Shift + B** 显示书签栏。进入 [书签入口](https://cdja390.github.io/steam-friends-commenter/#bookmark)，把「Steam 好友留言」拖到书签栏。
-2. 拖动不方便时，点「复制完整书签地址」，右键书签栏新建书签，将内容粘贴到书签的「网址」栏并保存。**不要粘贴到浏览器地址栏。**
+2. 拖动不方便时，点「复制书签地址」，右键书签栏新建书签，将内容粘贴到书签的「网址」栏并保存。**不要粘贴到浏览器地址栏。**
 3. 切回 [好友列表](https://steamcommunity.com/my/friends/)，点击保存的书签。书签内含保存时的完整脚本（已前端压缩为单行，约 119 KB），更新时请重新保存。浏览器若截断长书签或限制运行，请选油猴或 F12 版。
 
 </details>

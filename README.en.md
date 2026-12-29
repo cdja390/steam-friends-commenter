@@ -66,7 +66,7 @@ Rendered in headless Chrome on a simulated friends page using fictional demo dat
 <details open>
 <summary><strong>Option 1: F12 without installation</strong></summary>
 
-1. Open the [console instructions](https://cdja390.github.io/steam-friends-commenter/?lang=en#console) and click the button to copy the console code.
+1. Open the [console instructions](https://cdja390.github.io/steam-friends-commenter/?lang=en#console) and click **Copy compact 1-line** (or **Copy readable source** if you want to read the code first).
 2. Return to [your friends list](https://steamcommunity.com/my/friends/), press **F12**, and select **Console**. Paste into the input area, press Enter, and wait about two seconds.
 3. If your browser displays a security warning, stop pasting and use the userscript method. If the copy button is unavailable, use GitHub's copy button on the [source file](https://github.com/cdja390/steam-friends-commenter/blob/main/steam-friends-commenter.user.js).
 
@@ -76,7 +76,7 @@ Rendered in headless Chrome on a simulated friends page using fictional demo dat
 <summary><strong>Option 2: Bookmark shortcut</strong></summary>
 
 1. In Chrome or Edge, press **Ctrl + Shift + B** to show the bookmarks bar. Open the [bookmark instructions](https://cdja390.github.io/steam-friends-commenter/?lang=en#bookmark) and drag the Steam Friends Commenter bookmark to the bar.
-2. If dragging is inconvenient, click the button to copy the full bookmark URL, right-click the bookmarks bar, create a bookmark, paste into its **URL** field, and save. **Do not paste it into the address bar.**
+2. If dragging is inconvenient, click **Copy bookmark URL**, right-click the bookmarks bar, create a bookmark, paste into its **URL** field, and save. **Do not paste it into the address bar.**
 3. Return to [your friends list](https://steamcommunity.com/my/friends/) and click the saved bookmark. It contains the full script compressed into a single line (~119 KB) — save again to update. If your browser truncates long bookmarks or blocks execution, use the userscript or F12 method.
 
 </details>
