@@ -265,6 +265,56 @@ test('英文导航覆盖所有步骤、重试与复制提示，三个入口仍�
     assert.equal(await page.evaluate(() => location.hash), '#bookmark');
 });
 
+test('加载后切换语言，书签与控制台代码里的提示随之切换，内容仍与可读源码一致', async t => {
+    const page = await offlinePage(t);
+    await page.goto(start);
+    await page.locator('#copy-console').waitFor();
+    await page.waitForFunction(() => !document.getElementById('copy-console').disabled);
+    const zhFull = await copy(page, 'console-full');
+    assert.ok(zhFull.includes('请在浏览器中登录 Steam'), '中文可读源码缺少中文提示');
+    await page.locator('#lang-en').click();
+    await page.waitForFunction(() => document.getElementById('bookmark-link').href.includes('compact%20launcher') ||
+        decodeURIComponent(document.getElementById('bookmark-link').href).includes('compact launcher'));
+    const enFull = await copy(page, 'console-full');
+    const enCompact = await copy(page, 'console');
+    const enBookmark = await copy(page, 'bookmark');
+    assert.ok(enFull.includes('Sign in to Steam in your browser'), '切换后可读源码未换成英文提示');
+    assert.ok(!enFull.includes('请在浏览器中登录 Steam'), '切换后可读源码仍是中文提示');
+    assert.ok(enCompact.includes('compact launcher'), '切换后精简版的解压失败提示未换成英文');
+    assert.equal(await decodeCompact(page, enCompact), enFull);
+    assert.equal(await decodeCompact(page, decodeURIComponent(enBookmark.slice('javascript:'.length))), enFull);
+    assert.ok(enBookmark === await page.locator('#bookmark-link').getAttribute('href'));
+});
+
+test('精简启动器里脚本自身报错时，不会误报成浏览器不支持精简版', async t => {
+    const page = await offlinePage(t);
+    await page.goto(start);
+    await page.waitForFunction(() => !document.getElementById('copy-console').disabled);
+    const compact = await copy(page, 'console');
+    const alerts = [];
+    page.removeAllListeners('dialog');
+    page.on('dialog', dialog => { alerts.push(dialog.message()); return dialog.dismiss(); });
+    const result = await page.evaluate(async raw => {
+        // 把解压出的脚本换成一段会抛错的代码，只验证启动器外壳的报错分流。
+        const thrower = 'throw new Error("script-level failure")';
+        const bytes = new Uint8Array(await new Response(new Blob([thrower]).stream()
+            .pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+        let binary = '';
+        for (const b of bytes) binary += String.fromCharCode(b);
+        const b64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const swapped = raw.replace(/const t="[A-Za-z0-9\-_]+"/, `const t="${b64}"`);
+        const errors = [];
+        const onError = event => { errors.push(String(event.reason?.message || event.reason)); event.preventDefault(); };
+        window.addEventListener('unhandledrejection', onError);
+        (0, eval)(swapped);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        window.removeEventListener('unhandledrejection', onError);
+        return errors;
+    }, compact);
+    assert.deepEqual(alerts, [], '脚本自身的错误不应弹出「浏览器不支持」提示');
+    assert.ok(result.some(message => message.includes('script-level failure')), '脚本自身的错误应照常抛出');
+});
+
 test('站点存储不可用时仍能通过英文深链启动并复制', async t => {
     const page = await offlinePage(t);
     await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
